@@ -230,9 +230,12 @@ export class AfflictionTimerService {
       return;
     }
 
-    if (!affliction.currentStage || affliction.currentStage === 0) return;
+    if (affliction.currentStage === 0 && !affliction.hasPrimaMateria) return;
+    if (affliction.currentStage < 0) return;
 
-    const stage = affliction.stages[affliction.currentStage - 1];
+    const stage = affliction.currentStage === 0 && affliction.hasPrimaMateria
+      ? affliction.stageZero
+      : affliction.stages[affliction.currentStage - 1];
     if (!stage || !stage.duration) return;
 
     const stageDurationSeconds = AfflictionParser.durationToSeconds(stage.duration);

@@ -54,6 +54,7 @@
       "NOT_TREATED": "未治疗",
       "ONSET": "潜伏期",
       "STAGE": "阶段",
+      "STAGE_ZERO": "阶段 0（无效果）",
       "ROUND": "轮",
       "IN_ROUNDS": "{rounds} 轮后",
       "NOW": "现在",
@@ -125,6 +126,8 @@
       "SAVE_TYPE": "豁免类型",
       "VIRULENT": "恶性",
       "VIRULENT_HINT": "成功没有效果；大成功仅使阶段降低 1 级",
+      "PRIMA_MATERIA": "原始物质",
+      "PRIMA_MATERIA_HINT": "无限持续时间，增加阶段 0，无法通过豁免降至阶段 0 以下",
       "ONSET": "潜伏期",
       "NO_ONSET": "无潜伏期",
       "ADD_ONSET": "添加潜伏期",
@@ -244,7 +247,9 @@
       "STORYFRAME_SAVE_REQUESTED": "已通过 Storyframe 请求 {actorName} 进行强韧豁免",
       "CAN_COUNTERACT_RANGE": "最高可反制环级 {maxRank} — 苦难环级 {afflictionRank} 在反制范围内。",
       "CANNOT_COUNTERACT_RANK": "最高可反制环级 {maxRank}，但该苦难的环级为 {afflictionRank}。",
-      "NO_STAGES_DEFINED": "苦难 {name} 未定义任何阶段"
+      "NO_STAGES_DEFINED": "苦难 {name} 未定义任何阶段",
+      "MYTHIC_DC_APPLIED": "使用神话 DC {dc} 用于 {afflictionName}（基础 DC {baseDC}）",
+      "STAGE_ZERO": "{tokenName} 处于 {afflictionName} 的阶段 0 — 无激活效果"
     },
     "FEATS": {
       "BLOWGUN_POISONER_APPLIED": "吹箭投毒者：{targetName} 对 {afflictionName} 的初始豁免被降低一个等级。",

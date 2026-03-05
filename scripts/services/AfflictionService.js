@@ -304,10 +304,72 @@ export class AfflictionService {
       }
     }
 
-    const minStage = isManual ? 1 : 0;
+    const minStage = affliction.hasPrimaMateria ? 0 : (isManual ? 1 : 0);
     const newStage = Math.max(minStage, affliction.currentStage + stageChange);
 
     if (newStage === 0) {
+      if (affliction.hasPrimaMateria) {
+        // Transition to stage 0 — still afflicted but no effects
+        const oldStageData = affliction.currentStage > 0
+          ? affliction.stages[affliction.currentStage - 1]
+          : affliction.stageZero;
+        const stageZeroData = affliction.stageZero;
+
+        const updates = {
+          currentStage: 0,
+          treatmentBonus: 0,
+          treatedThisStage: false,
+          virulentConsecutiveSuccesses: newVirulentConsecutiveSuccesses,
+          effectIntervalElapsed: 0,
+          nextEffectRound: null,
+          nextEffectTimestamp: null,
+        };
+
+        if (stageZeroData?.duration) {
+          const stageDurationCopy = { ...stageZeroData.duration };
+          if (combat) {
+            const durationSeconds = await AfflictionParser.resolveStageDuration(
+              stageDurationCopy,
+              `${affliction.name} Stage 0`
+            );
+            const durationRounds = Math.ceil(durationSeconds / 6);
+            updates.nextSaveRound = combat.round + durationRounds;
+            updates.nextSaveInitiative = this.getSaveInitiative(affliction, token, combat);
+            updates.stageStartRound = combat.round;
+          } else {
+            const durationSeconds = await AfflictionParser.resolveStageDuration(
+              stageDurationCopy,
+              `${affliction.name} Stage 0`
+            );
+            updates.nextSaveTimestamp = game.time.worldTime + durationSeconds;
+          }
+          if (stageDurationCopy?.value > 0) {
+            updates.currentStageResolvedDuration = {
+              value: stageDurationCopy.value,
+              unit: stageDurationCopy.unit,
+            };
+          }
+        }
+
+        await AfflictionStore.updateAffliction(token, affliction.id, updates);
+
+        await this.removeStageEffects(token, affliction, oldStageData, stageZeroData);
+
+        const oldStage = affliction.currentStage || 0;
+        if (oldStage !== 0) {
+          ui.notifications.info(
+            game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.STAGE_ZERO', {
+              tokenName: token.name,
+              afflictionName: affliction.name,
+            })
+          );
+          await AfflictionChatService.postStageChange(token, affliction, oldStage, 0, {
+            fastRecovery: fastRecoveryApplied,
+          });
+        }
+        return;
+      }
+
       const oldStageData = affliction.stages[affliction.currentStage - 1];
 
       await AfflictionStore.removeAffliction(token, affliction.id);
@@ -337,7 +399,9 @@ export class AfflictionService {
       finalStage = affliction.stages.length;
     }
 
-    const oldStageData = affliction.stages[affliction.currentStage - 1];
+    const oldStageData = affliction.currentStage === 0 && affliction.hasPrimaMateria
+      ? affliction.stageZero
+      : affliction.stages[affliction.currentStage - 1];
     const newStageData = affliction.stages[finalStage - 1];
 
     const updates = {

@@ -25,6 +25,12 @@
       <span class="form-hint">{{localize 'PF2E_AFFLICTIONER.EDITOR.VIRULENT_HINT'}}</span>
     </div>
 
+    <div class="form-group">
+      <label for="affliction-prima-materia">{{localize 'PF2E_AFFLICTIONER.EDITOR.PRIMA_MATERIA'}}</label>
+      <input type="checkbox" id="affliction-prima-materia" name="hasPrimaMateria" {{#if affliction.hasPrimaMateria}}checked{{/if}} />
+      <span class="form-hint">{{localize 'PF2E_AFFLICTIONER.EDITOR.PRIMA_MATERIA_HINT'}}</span>
+    </div>
+
     <div class="form-group onset-group">
       <label>{{localize 'PF2E_AFFLICTIONER.EDITOR.ONSET'}}</label>
       {{#if affliction.onset}}

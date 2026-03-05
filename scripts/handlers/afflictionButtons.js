@@ -5,6 +5,55 @@ import { shouldSkipAffliction } from '../utils.js';
 import { FeatsService } from '../services/FeatsService.js';
 import { DEGREE_OF_SUCCESS } from '../constants.js';
 
+function applyAddendumModifications(afflictionData, messageContent) {
+  const addendums = AfflictionParser.parseAddendums(messageContent);
+
+  if (addendums.hasPrimaMateria) {
+    afflictionData.hasPrimaMateria = true;
+    afflictionData.maxDuration = null;
+
+    if (afflictionData.stages && afflictionData.stages.length > 0) {
+      const stage1Duration = afflictionData.stages[0].duration
+        ? { ...afflictionData.stages[0].duration }
+        : { value: 1, unit: 'round', isDice: false };
+      afflictionData.stageZero = {
+        number: 0,
+        effects: '',
+        rawText: 'Stage 0 (Prima Materia - no effects)',
+        duration: stage1Duration,
+        damage: [],
+        conditions: [],
+        weakness: [],
+        requiresManualHandling: false,
+        isDead: false,
+      };
+    }
+  }
+
+  if (addendums.mythicDC) {
+    const baseDC = afflictionData.dc;
+    afflictionData.dc = addendums.mythicDC;
+    ui.notifications.info(
+      game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.MYTHIC_DC_APPLIED', {
+        dc: addendums.mythicDC,
+        baseDC,
+        afflictionName: afflictionData.name,
+      })
+    );
+  }
+}
+
+function findItemCardContent(itemUuid) {
+  const messages = game.messages.contents;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.flags?.pf2e?.origin?.uuid === itemUuid && msg.content?.includes('addendum')) {
+      return msg.content;
+    }
+  }
+  return null;
+}
+
 export function registerAfflictionButtonHandlers(root, message) {
   registerDamageButtons(root);
   registerTargetButtons(root);
@@ -163,6 +212,12 @@ async function addApplyAfflictionButton(message, htmlElement) {
     afflictionData.dc = parseInt(noteDcMatch[1]);
   }
 
+  // Check for addendums from the original item card (this message is a damage roll, not the item card)
+  const itemCardContent = findItemCardContent(item.uuid);
+  if (itemCardContent) {
+    applyAddendumModifications(afflictionData, itemCardContent);
+  }
+
   // Blowgun Poisoner: degrade the target's initial save if the attacker critically hit with a blowgun
   const attackOutcome = message.flags?.pf2e?.context?.outcome;
   const attackOptions = message.flags?.pf2e?.context?.options ?? [];
@@ -260,6 +315,8 @@ async function addApplyAfflictionToSelectedButton(message, htmlElement) {
     const dcMatch = message.content?.match(/data-dc="(\d+)"/);
     if (dcMatch) afflictionData.dc = parseInt(dcMatch[1]);
   }
+
+  applyAddendumModifications(afflictionData, message.content);
 
   htmlElement.dataset.applyAfflictionToSelectedEnabled = 'true';
 

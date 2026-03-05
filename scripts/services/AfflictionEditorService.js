@@ -25,6 +25,8 @@ export class AfflictionEditorService {
     if (editedDef.onsetWeakness !== undefined) merged.onsetWeakness = editedDef.onsetWeakness;
     if (editedDef.stages !== undefined) merged.stages = editedDef.stages;
     if (editedDef.isVirulent !== undefined) merged.isVirulent = editedDef.isVirulent;
+    if (editedDef.hasPrimaMateria !== undefined) merged.hasPrimaMateria = editedDef.hasPrimaMateria;
+    if (editedDef.stageZero !== undefined) merged.stageZero = editedDef.stageZero;
 
     return merged;
   }
@@ -168,6 +170,8 @@ export class AfflictionEditorService {
       dc: afflictionData.dc || 15,
       saveType: afflictionData.saveType || 'fortitude',
       isVirulent: afflictionData.isVirulent || false,
+      hasPrimaMateria: afflictionData.hasPrimaMateria || false,
+      stageZero: afflictionData.stageZero || null,
       onset: afflictionData.onset || null,
       onsetEffectInterval: afflictionData.onsetEffectInterval || null,
       onsetDamage: afflictionData.onsetDamage || [],

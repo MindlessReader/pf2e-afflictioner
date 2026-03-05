@@ -309,6 +309,32 @@ export class AfflictionEditorDialog extends foundry.applications.api.HandlebarsA
 
     dialog.editedData.isVirulent = formData.isVirulent === true || formData.isVirulent === 'true';
 
+    const wasPrimaMateria = dialog.editedData.hasPrimaMateria;
+    dialog.editedData.hasPrimaMateria =
+      formData.hasPrimaMateria === true || formData.hasPrimaMateria === 'true';
+
+    if (dialog.editedData.hasPrimaMateria) {
+      dialog.editedData.maxDuration = null;
+      if (dialog.editedData.stages && dialog.editedData.stages.length > 0) {
+        const stage1Duration = dialog.editedData.stages[0].duration
+          ? { ...dialog.editedData.stages[0].duration }
+          : { value: 1, unit: 'round', isDice: false };
+        dialog.editedData.stageZero = {
+          number: 0,
+          effects: '',
+          rawText: 'Stage 0 (Prima Materia - no effects)',
+          duration: stage1Duration,
+          damage: [],
+          conditions: [],
+          weakness: [],
+          requiresManualHandling: false,
+          isDead: false,
+        };
+      }
+    } else if (wasPrimaMateria && !dialog.editedData.hasPrimaMateria) {
+      dialog.editedData.stageZero = null;
+    }
+
     if (formData['onset.value'] !== undefined || formData.onset) {
       const onsetValue = parseInt(formData['onset.value'] || formData.onset?.value);
       const onsetUnit = formData['onset.unit'] || formData.onset?.unit || 'round';

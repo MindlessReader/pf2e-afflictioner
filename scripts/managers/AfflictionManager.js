@@ -293,7 +293,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
           img: token.document.texture.src,
           afflictions: Object.values(updatedAfflictions).map(aff => {
             const stageIndex = aff.currentStage - 1;
-            const currentStage = (stageIndex >= 0 && aff.stages) ? aff.stages[stageIndex] : undefined;
+            const currentStage = aff.currentStage === 0 && aff.hasPrimaMateria
+              ? aff.stageZero
+              : (stageIndex >= 0 && aff.stages) ? aff.stages[stageIndex] : undefined;
             const hasDamage = currentStage && currentStage.damage && currentStage.damage.length > 0;
 
             return {
@@ -302,17 +304,20 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
                 ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.INITIAL_SAVE')
                 : aff.inOnset
                   ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.ONSET')
-                  : `${game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE')} ${aff.currentStage}`,
+                  : aff.currentStage === 0 && aff.hasPrimaMateria
+                    ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE_ZERO')
+                    : `${game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE')} ${aff.currentStage}`,
               nextSaveDisplay: this.formatNextSave(aff),
               treatmentDisplay: this.formatTreatment(aff),
               hasWarning: currentStage?.requiresManualHandling || false,
               hasDamage: hasDamage,
               stageTooltip: this.formatStageTooltip(aff),
               isVirulent: aff.isVirulent || false,
+              hasPrimaMateria: aff.hasPrimaMateria || false,
               hasMultipleExposure: aff.multipleExposure?.enabled || false,
               multipleExposureIncrease: aff.multipleExposure?.stageIncrease || 0,
               canProgressStage: aff.currentStage < (aff.stages?.length ?? 0),
-              canRegressStage: aff.currentStage > 1
+              canRegressStage: aff.hasPrimaMateria ? aff.currentStage > 0 : aff.currentStage > 1
             };
           })
         });
@@ -382,7 +387,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return game.i18n.format('PF2E_AFFLICTIONER.MANAGER.ONSET_PREFIX', { duration: AfflictionParser.formatDuration(affliction.onsetRemaining) });
     }
 
-    const stage = affliction.stages?.[affliction.currentStage - 1];
+    const stage = affliction.currentStage === 0 && affliction.hasPrimaMateria
+      ? affliction.stageZero
+      : affliction.stages?.[affliction.currentStage - 1];
     const durationUnit = stage?.duration?.unit?.toLowerCase();
 
     if (combat && affliction.nextSaveRound) {
@@ -486,6 +493,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     }
 
     if (affliction.currentStage === 0) {
+      if (affliction.hasPrimaMateria) {
+        return 'Stage 0 (Prima Materia) — Afflicted but no active effects';
+      }
       return 'Not yet afflicted';
     }
 
@@ -692,7 +702,8 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     if (token) {
       const affliction = AfflictionStore.getAffliction(token, afflictionId);
 
-      if (affliction.currentStage <= 1) {
+      const minRegress = affliction.hasPrimaMateria ? 0 : 1;
+      if (affliction.currentStage <= minRegress) {
         ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.AT_STAGE_ONE', { tokenName: token.name, afflictionName: affliction.name }));
         return;
       }

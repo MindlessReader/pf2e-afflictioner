@@ -544,4 +544,35 @@ export class AfflictionParser {
 
     return null;
   }
+
+  static parseAddendums(messageContent) {
+    const result = {
+      hasPrimaMateria: false,
+      mythicDC: null,
+    };
+
+    if (!messageContent) return result;
+
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(messageContent, 'text/html');
+    const addendums = doc.querySelectorAll('.addendum');
+
+    for (const addendum of addendums) {
+      const heading = addendum.querySelector('h4')?.textContent || '';
+
+      if (heading.toLowerCase().includes('prima materia')) {
+        result.hasPrimaMateria = true;
+      }
+
+      if (heading.toLowerCase().includes('mythic powerful alchemy')) {
+        const body = addendum.innerHTML || '';
+        const dcMatch = body.match(/DC\s+(\d+)/i);
+        if (dcMatch) {
+          result.mythicDC = parseInt(dcMatch[1]);
+        }
+      }
+    }
+
+    return result;
+  }
 }

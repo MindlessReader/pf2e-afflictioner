@@ -54,6 +54,7 @@
       "NOT_TREATED": "Not treated",
       "ONSET": "Onset",
       "STAGE": "Stage",
+      "STAGE_ZERO": "Stage 0 (No Effects)",
       "ROUND": "Round",
       "IN_ROUNDS": "In {rounds} round(s)",
       "NOW": "Now",
@@ -125,6 +126,8 @@
       "SAVE_TYPE": "Save Type",
       "VIRULENT": "Virulent",
       "VIRULENT_HINT": "Success has no effect; critical success reduces by only 1 stage",
+      "PRIMA_MATERIA": "Prima Materia",
+      "PRIMA_MATERIA_HINT": "Infinite duration, adds Stage 0, cannot be cured below Stage 0",
       "ONSET": "Onset",
       "NO_ONSET": "No onset",
       "ADD_ONSET": "Add Onset",
@@ -259,7 +262,9 @@
       "STORYFRAME_SAVE_REQUESTED": "Fortitude save requested from {actorName} via Storyframe",
       "CAN_COUNTERACT_RANGE": "Can counteract up to rank {maxRank} — affliction rank {afflictionRank} is within range.",
       "CANNOT_COUNTERACT_RANK": "Can counteract up to rank {maxRank}, but affliction is rank {afflictionRank}.",
-      "NO_STAGES_DEFINED": "Affliction {name} has no stages defined"
+      "NO_STAGES_DEFINED": "Affliction {name} has no stages defined",
+      "MYTHIC_DC_APPLIED": "Using Mythic DC {dc} for {afflictionName} (base DC {baseDC})",
+      "STAGE_ZERO": "{tokenName} is at Stage 0 of {afflictionName} — no active effects"
     },
     "FEATS": {
       "BLOWGUN_POISONER_APPLIED": "Blowgun Poisoner: {targetName}'s initial save against {afflictionName} was degraded one step.",

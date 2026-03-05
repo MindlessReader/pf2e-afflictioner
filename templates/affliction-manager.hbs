@@ -29,6 +29,9 @@
                   {{#if hasMultipleExposure}}
                     <span style="color: #0066cc; font-size: 0.85em; font-weight: normal;" data-tooltip="Re-exposure increases stage by {{multipleExposureIncrease}}">[Multiple Exposure +{{multipleExposureIncrease}}]</span>
                   {{/if}}
+                  {{#if hasPrimaMateria}}
+                    <span style="color: #9b59b6; font-size: 0.85em; font-weight: normal;" data-tooltip="{{localize 'PF2E_AFFLICTIONER.EDITOR.PRIMA_MATERIA_HINT'}}">[Prima Materia]</span>
+                  {{/if}}
                   {{#if hasWarning}}
                     <i class="fas fa-exclamation-triangle" style="color: #ff6b00;" data-tooltip="{{localize 'PF2E_AFFLICTIONER.MANAGER.MANUAL_HANDLING_REQUIRED'}}"></i>
                   {{/if}}
