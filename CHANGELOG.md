@@ -5,6 +5,448 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.7.7] - 2026-11-15
+
+### Fixed
+
+- **Deprecated chat hook warning**: Chat message buttons now hook into `renderChatMessageHTML` instead of `renderChatMessage`, which Foundry deprecated in v13 and removes in v15. This stops the deprecation warning in the console.
+
+## [3.7.6] - 2026-11-12
+
+### Added
+
+- **`openEditedAfflictions()` API call**: GMs can open the Edited Afflictions window from a macro with `game.modules.get('pf2e-afflictioner').api.openEditedAfflictions()` instead of going through the module settings.
+
+### Fixed
+
+- **Edited afflictions missing from Add Affliction**: The Add Affliction dialog now lists every edited affliction, including ones made by dragging a poison, disease or curse item into Manage Edited Afflictions. Before, it only showed custom afflictions that had no item behind them. The section is now called "Edited & Custom Afflictions".
+
+## [3.7.5] - 2026-11-12
+
+### Fixed
+
+- **False curse detection on items that mention curses generically**: Items such as the Paradigm Cube no longer show an "Apply to Target / Selected Token" button. Text like "saving throws against fear, curse, or visual effects" was being read as a reference to a named curse. Curse references now have to fit inside a single phrase, and wording such as "curse effects" is ignored. Real references like "save against the forbidden cravings curse" still work.
+
+## [3.7.4] - 2026-11-08
+
+### Fixed
+
+- **Spell stage damage with dynamic formulas** ([#33](https://github.com/roileaf/pf2e-afflictioner/issues/33)): Afflictions created from spells whose stages scale with rank, such as Curse of Death, now get a working damage button. Formulas like `(max(4,@item.rank-1))d6` resolve against the spell's rank, so Curse of Death at rank 5 rolls 4d6, 8d6 and 12d6. A formula that can't be resolved is passed to PF2e whole instead of being cut apart.
+
+## [3.7.3] - 2026-11-06
+
+### Added
+
+- **Injection Reservoir**: With an Injection Reservoir in inventory, the Coatings tab offers an install button on melee weapons that deal piercing damage. The weapon can then be loaded with an injury poison and prompts to inject it after a hit, just like an injection weapon. Its multiple attack penalty is 1 worse while the reservoir is installed. The reservoir can be removed again when nothing is loaded.
+
+## [3.7.2] - 2026-10-23
+
+### Fixed
+
+- **Smoother token movement and selection on big scenes**: Loading a scene no longer tries to rewrite the affliction marker on every token. The GM affliction monitor no longer rescans every token and actor each time a token moves, and selecting many tokens at once now refreshes the monitor and the scene controls once instead of once per token.
+
+## [3.7.1] - 2026-10-19
+
+### Added
+
+- **Toxicologist infused poisons**: Infused poisons from an alchemist with the Toxicologist research field now affect poison-immune creatures and deal acid damage instead. Against other creatures, poison damage links offer poison or acid for the GM to choose. This replaces the old weapon-coating acid choice, which applied to any Toxicologist poison, not just infused ones.
+- **Fast Recovery variants**: Strong-Blooded Dwarf, Venom-Resistant Vishkanya, Wash Out, Inoculation Subroutine, and Inured to Alchemy now reduce stages like Fast Recovery for the affliction types they cover. Heritages are detected too. The chat note and button tooltip name the feature that applied.
+- **Robust Recovery**: Successful Treat Poison or Treat Disease grants +4 instead of +2 when the healer or the patient has the feat, and the patient's next successful save becomes a critical success.
+- **Exposure feats**: Potent Poisoner (+4 DC, up to class DC), Deadly Poison Weapon (+2 DC for injury poisons delivered by a Strike), Tenacious Toxins (longer maximum duration), Pinpoint Poisoner (–2 initial save vs off-guard targets), and the Stronggut Shisk heritage (50% longer onset and stages).
+- **Save notes**: Greater Field Discovery and Chemical Contagion post a button to spray the poison onto an adjacent creature after a failed initial save. Combustible Poison posts a persistent fire link. Poison Drinker posts a healing link on a critical success.
+- **Feat actions in the manager**: A star button offers Coral Detoxification (+2 save), Resilient Physiology (save where the stage can't increase), Virulent Strike (save where the stage can't decrease, –4 on a critical hit), and Purge System (reduce stage by 1 or 2).
+- **Stronger Debilitating Venom**: The Debilitating Venom picker adds Bungling, Devitalizing, Nauseating, and Weakening.
+
+### Fixed
+
+- **PF2e save adjustments**: Affliction saves now use the result PF2e computed. Rule elements that change the degree of success (Affliction Resistance, Divine Health, Lab Rat, Juggernaut, and similar) now apply. Falls back to the total when the roll used a different DC.
+- **Treat Poison/Disease roll options**: The module's Medicine roll is tagged as Treat Poison or Treat Disease, so PF2e bonuses tied to those actions apply.
+- **Live test harness**: Login works with Foundry 14.369's renamed join form. The addiction case checks conditions with `hasCondition` for PF2e 8.6.1. Slow dialog and ownership waits get longer timeouts, and a missing test icon was replaced. Added 8 live cases for the integrations above.
+
+## [3.7.0] - 2026-10-09
+
+### Added
+
+- **Optional legacy addiction rules**: Added a GM world setting, disabled by default, for per-drug addiction tracking. Each drug retains its highest stage after recovery; failed drug-use saves advance from that maximum, while weekly recovery saves can improve the current stage without worsening it.
+- **Drug item picker**: Add addictions by dragging a drug item or selecting one from actor and compendium lists. The item's name, icon, and Fortitude DC are read automatically; missing DCs prompt for the DC only. Manual entry remains available for custom drugs.
+- **Addiction symptoms and timers**: Drug use suppresses symptoms for one day. World time drives onset, suppression expiry, and weekly saves, including off-scene actors. Symptoms stay bound to the addiction until suppression or recovery. Turning the setting off pauses automation while keeping records and effects available for GM removal. Drug inventory and separate poison effects are handled independently.
+
+## [3.6.1] - 2026-10-06
+
+### Added
+
+- **Optional poison house rule**: Added a GM world setting, disabled by default, that applies a new poison on a successful initial save with a maximum stage of 1. Critical success avoids the poison. Later failed recovery saves cannot exceed stage 1; failed re-exposure removes the cap and advances normally. Onset and recovery still apply.
+
+### Fixed
+
+- **Poison re-exposure without a token**: Failed re-exposure now advances the existing poison on off-scene actors instead of creating a separate affliction.
+
+## [3.6.0] - 2026-09-16
+
+### Added
+
+- **Automated live Foundry validation**: Added isolated GM and player workflows covering affliction parsing, lifecycle, effects, recovery, weapon poison handling, permissions, regions, settings, and optional integrations in the shared disposable QA world.
+- **Feature coverage guard**: Every focused unit feature suite must map to automated live evidence, preventing new features from silently bypassing Foundry runtime validation.
+
+### Fixed
+
+- **Explicit condition durations**: Conditions with their own duration now use expiring PF2e Effect wrappers that grant the condition, so Foundry preserves and enforces the configured duration instead of normalizing it to unlimited.
+- **Foundry 14 token indicators**: Afflicted-token tinting now handles Foundry's Color objects and default-white stored tint correctly, while cleanup removes only Afflictioner's own tint.
+
+## [3.5.3] - 2026-09-12
+
+### Added
+
+- **Elite/Weak damage setting**: Added a GM world setting, enabled by default, to apply source creature adjustments to affliction damage. Disable it to use base damage. Newly generated damage cards and persistent damage use the setting; existing chat cards retain their formulas.
+
+### Fixed
+
+- **Elite/Weak affliction damage**: Affliction damage now includes +2 from an Elite source or -2 from a Weak source across stage and onset cards, stage-description links, direct rolls, and persistent damage. Recipient damage bonuses remain excluded, and Pernicious Poison retains its fixed damage.
+
+## [3.5.2] - 2026-09-09
+
+### Fixed
+
+- **Dice-valued stage durations**: Save timers, the monitor, and stage-effect expiration now use the rolled duration instead of treating dice formulas as zero seconds. Prevents a save prompt on every world-time tick for on-scene and off-scene actors. Stage changes clear old timing, and chat-detected afflictions and counteract reductions correctly store fresh rolls. Fixes #32.
+- **Darkvision-dependent stage effects**: Affliction stages that conceal or hide creatures seen only through darkvision now apply relative visibility through PF2e Visioner when available, rather than placing a blanket condition on the afflicted actor. Stage cleanup restores tracked visibility.
+- **Stage-change chat cards**: Long stage descriptions and headings wrap within the card while condition links and roll buttons stay together.
+
+## [3.5.1] - 2026-09-07
+
+### Fixed
+
+- **Affliction damage bonuses**: Damage suffered from afflictions no longer gains Courageous Anthem or other damage bonuses from the afflicted actor. Applies to stage damage, interval damage, stage-description damage links, and Pernicious Poison while preserving unhealable-damage tracking.
+
+## [3.5.0] - 2026-08-20
+
+### Added
+
+- **Affliction recovery restrictions**: Afflictioner now detects rules such as Bog Rot's minimum stage and unhealable damage, keeps the affliction at its required stage until successful special treatment, and tracks exact tagged damage as PF2e-native unrecoverable HP without blocking healing of unrelated wounds.
+- **Recovery treatment and healing feedback**: Successful counteract treatment clears the recovery restriction without automatically curing the disease, while healing-result chat cards identify each affliction and the HP that remains unrecoverable.
+
+## [3.4.2] - 2026-07-18
+
+### Fixed
+
+- **Variable stage duration modifiers**: Stage durations such as `1d4+1 minutes` now roll the complete formula and schedule the next save from that result instead of being treated as a fixed 1-minute duration.
+
+## [3.4.1] - 2026-06-30
+
+### Fixed
+
+- **Player-side token permission errors**: Visual indicator refresh no longer attempts to write token flags or tint on tokens the player cannot modify. Document writes are now guarded so only a GM or token owner persists indicator state, preventing the permission errors that appeared on `canvasReady` when players were moved to a new scene.
+
+## [3.4.0] - 2026-06-23
+
+### Added
+
+- **Custom affliction icons**: Saved custom afflictions can now store a themed icon path, choose it through the Affliction Editor file picker, show it in the saved affliction list, and apply it to created or updated affliction effects.
+
+## [3.3.9] - 2026-06-23
+
+### Fixed
+
+- **Affliction manager malformed stage data**: Opening or refreshing the Affliction Manager no longer crashes when saved affliction flag data has an invalid current stage or missing stage list. The row now shows fallback stage information, disables invalid stage controls, and remains removable.
+
+## [3.3.8] - 2026-06-03
+
+### Fixed
+
+- **Explicit condition durations**: Stage conditions with their own written duration, such as "clumsy 2 for 1 minute", now become timed standalone conditions instead of clearing immediately when the affliction stage changes.
+
+## [3.3.7] - 2026-06-03
+
+### Fixed
+
+- **Affliction condition cleanup**: Conditions with built-in PF2e recovery or removal rules now remain after an affliction stage or affliction ends, while stage-bound conditions continue to clear with the affliction effect.
+- **Persistent damage cleanup**: Persistent damage applied by affliction stages now follows PF2e recovery instead of being removed with the affliction, while reapplying the same affliction damage type replaces the older matching condition to prevent duplicates.
+
+## [3.3.6] - 2026-06-02
+
+### Fixed
+
+- **Manual stage auto-effects**: Stages that require manual handling now still apply configured automatic effects such as multiple conditions, preventing mixed stages like Enfeebled plus Stupefied from dropping the later condition.
+
+## [3.3.5] - 2026-06-01
+
+### Fixed
+
+- **Incapacitation source level**: Incapacitation afflictions now compare non-spell effects against the item, creature, or hazard generating the effect, while spell effects use twice the spell rank. This prevents high-level creature afflictions from granting lower-level targets an incorrect degree-of-success upgrade.
+
+## [3.3.4] - 2026-06-01
+
+### Fixed
+
+- **Affliction editor stage rules**: Stage rule elements added through the Affliction Editor are now applied to active affliction effects, with rule labels shortened to the affliction name and stage.
+- **Multiple stage conditions**: Stages edited through the Affliction Editor now preserve multiple conditions, allowing combinations such as Enfeebled and Stupefied on the same stage to apply together.
+
+## [3.3.3] - 2026-05-24
+
+### Fixed
+
+- **Combat save prompt timing**: Scheduled affliction save prompts now fire while the current combatant's turn is ending, before Foundry advances to the next combatant, and cleared save prompts no longer retrigger on the following turn.
+- **Attack affliction DCs**: Afflictions triggered from attack roll chat cards no longer replace the affliction save DC with the target's AC from PF2e attack-roll flags.
+
+## [3.3.2] - 2026-05-23
+
+### Fixed
+
+- **Chat card sizing**: Afflictioner chat cards now reset Foundry chat-log list padding and injected action buttons use border-box sizing, preventing poison prompts from narrowing or padding out the chat log.
+
+## [3.3.1] - 2026-05-23
+
+### Fixed
+
+- **NPC coating and injection prompts**: Coated or injection-loaded NPC melee Strikes now resolve PF2e melee attack items, linked inventory weapons, and unlinked token document flags before posting GM poison prompts.
+- **Weapon coating list duplicates**: NPC melee attack entries that duplicate inventory weapons are now hidden from coating controls, preventing repeated Hook Sword/Longsword rows.
+- **Poison item privacy**: Using an injury poison item now keeps the item card whispered to GMs while still offering coating and injection controls.
+
+## [3.3.0] - 2026-05-22
+
+### Added
+
+- **Injection weapon support**: Weapons with the `injection` trait can now be loaded with injury poisons separately from normal weapon coatings. Successful hits post a GM injection prompt that consumes the loaded contents and opens the normal Afflictioner initial save flow.
+
+### Fixed
+
+- **Injection trait detection**: Weapon trait collections from PF2e are now normalized before checking for `injection`, preventing Affliction Manager render crashes when traits are stored as a Set.
+- **Weapon control layout**: Coating and injection select/button controls now stay inline as paired controls and only wrap together when the manager is too narrow.
+
+## [3.2.7] - 2026-05-19
+
+### Fixed
+
+- **Manual stage controls**: Progress Stage and Regress Stage now change afflictions by exactly one stage even when save modifiers such as Incapacitation would alter a real save result.
+- **Stage condition lookup**: Stage conditions now resolve through PF2e's condition manager before falling back to compendium lookup, improving Foundry v14 condition application reliability.
+
+## [3.2.6] - 2026-05-10
+
+### Fixed
+
+- **Save dialog shift-click toggle**: Save buttons on Afflictioner chat cards now explicitly apply PF2e's shift-click dialog toggle, restoring both skip-dialog and show-dialog behavior based on the user's default setting.
+
+## [3.2.5] - 2026-05-10
+
+### Fixed
+
+- **Hero point reroll confirmation**: Save rerolls now receive Afflictioner confirmation flags as the new PF2e chat message is created, so the Apply Consequences button can reappear reliably after hero point rerolls.
+
+## [3.2.4] - 2026-05-10
+
+### Fixed
+
+- **Affliction save roll traits**: Saves rolled from Afflictioner chat cards now include PF2e item trait roll options such as `item:trait:poison`, allowing antidotes and similar conditional bonuses to activate correctly.
+
+## [3.2.3] - 2026-05-09
+
+### Fixed
+
+- **Mysterious GM save roll visibility**: GM-rolled mysterious initial saves now use PF2e's blind chat message mode instead of the ignored legacy roll mode option. NPC stage saves and referenced NPC saves use the same blind message mode path.
+
+## [3.2.2] - 2026-05-08
+
+### Fixed
+
+- **NPC curse action support**: NPC abilities that directly have the `curse` trait or reference a curse in their action text now resolve to curse afflictions from the source actor, world items, or compendiums instead of being skipped or rejected by poison/disease-only checks.
+- **Legacy curse parsing**: Plain-text curse entries such as Curse of Death and Forbidden Cravings now parse semicolon-separated stages, void damage, death stages, plain saving throw labels, actor spell DCs, and repeated stage references like "as stage 2".
+- **Spell affliction DC and damage extraction**: Spell-based afflictions now prefer computed spell or message DCs over placeholder item DCs and parse nested PF2e `@Damage[...]` formulas with options.
+
+## [3.2.1] - 2026-05-04
+
+### Added
+
+- **Double Poison feat support**: Actors with the Double Poison feat can apply a second injury poison to an already-coated weapon. The module merges the poisons into a single double poison using the lower DC and stage count, combined stage effects, longer stage intervals, and virulent only when both poisons are virulent. If the poisons use different saving throws, the GM is prompted to choose the save used by the double poison.
+
+## [3.2.0] - 2026-05-04
+
+### Added
+
+- **Source actor immunity bypass rules**: Added a GM-only Overrides tab in the Affliction Manager where a source actor can be configured to bypass poison, disease, or curse immunity for afflictions they apply. This supports cases like Toxicologist poisons affecting poison-immune creatures without changing the target's global immunities.
+- **Named affliction bypass exceptions**: Added draggable named affliction tags to the override rule editor. Dropped affliction items resolve to clickable tags that open item details and can be removed before saving.
+- **GM bypass notice**: Added a GM-only chat notice when a source override actually bypasses a target immunity.
+
+### Changed
+
+- **Override rule UI**: Bypass categories are now limited to affliction immunity categories (`poison`, `disease`, and `curse`) and use removable tags with autocomplete instead of raw text fields.
+
+## [3.1.2] - 2026-05-01
+
+### Fixed
+
+- **Incapacitation affliction saves**: Initial and stage saves against incapacitation afflictions now upgrade the target's degree of success when the target's level is higher than the affliction's level. Confirmation buttons, rerolled confirmation messages, and immediate no-confirmation handling now show GM-only chat notes for supported save modifiers such as Incapacitation, Blowgun Poisoner, and Fast Recovery.
+
+## [3.1.1] - 2026-04-30
+
+### Added
+
+- **Immunities support**: Added support for affliction immunities. When an affliction is applied, the module now checks if the target has any immunities that match the affliction's traits (e.g. poison immunity for a poison affliction) and prevents application if a relevant immunity is found. Immunity types are determined from the affliction item traits and matched against actor immunities.
+
+## [3.1.0] - 2026-04-30
+
+### Added
+
+- **Affliction region behavior**: Added a Foundry Region Behavior that applies configured afflictions to tokens when they enter a region.
+- **Region affliction item editor**: Added a compact region configuration UI for managing affliction item UUIDs with add/remove rows, resolved item names, UUID tooltips, and per-affliction "Skip active" controls.
+
+## [3.0.1] - 2026-06-01
+
+### Changed
+
+- **Affliction monitor interaction**: The floating monitor no longer opens a panel on hover. Click opens a pinned interactive popover, and clicking any token/affliction row opens the manager filtered to that token or actor.
+
+### Fixed
+
+- **Token indicator refresh performance**: Affliction indicators no longer refresh from Foundry's per-frame `refreshToken` hook during canvas movement. Indicators now update from actor/item state changes, token control, and canvas readiness, avoiding repeated store lookups and token flag writes while panning or zooming scenes with many tokens.
+
+## [3.0.0] - 2026-04-12
+
+### Added
+
+- **Foundry V14 support**: Updated module compatibility and verified support for Foundry VTT v14.
+- **Reusable saved custom afflictions**: Custom/manual afflictions saved through the editor now appear in the Add Affliction dialog under a dedicated "Saved Custom Afflictions" section, allowing them to be reapplied without recreating them from scratch.
+- **Apply saved custom afflictions from manager**: The Edited Afflictions manager now includes a direct "Apply to Controlled Token" action for saved definitions.
+- **Optional player access to weapon coatings**: New world setting allows players to open a limited Affliction Manager view for tokens they own, exposing the Weapon Coatings tab while keeping affliction management GM-only.
+
+### Changed
+
+- **Weapon coating permission flow**: Coating apply/remove actions now route through the same ownership-aware permission path, with socket-based GM fallback when needed.
+- **Player-facing manager entry points**: Token HUD and Token Tools access can now expose the limited weapon-coating view to owners when the new setting is enabled.
+
+## [2.0.4] - 2026-04-07
+
+### Added
+
+- **Apply Affliction button on item card chat messages**: When an item with poison, disease, or curse traits (including effect-type items like Lamashtu's Bloom where traits are embedded in the description HTML) is posted to chat, a styled "Apply Affliction to Target" button is injected for the GM. Clicking it opens the initial save prompt for all currently targeted tokens.
+- **Target button on stage-increase messages with damage**: Stage change chat messages now include a "Target [name]" button whenever the new stage has damage (parsed or in raw effects text), matching the existing behaviour of timed stage increase messages.
+
+### Fixed
+
+- **Effect items with traits in description HTML not recognised**: Items of type `effect` (e.g. Lamashtu's Bloom) store poison/disease/curse traits in the card HTML rather than `system.traits.value`. `AfflictionParser.getAfflictionType()` now falls back to parsing the `<section class="traits">` block, and all drop/listing checks use this helper.
+
+## [2.0.3] - 2026-04-06
+
+### Added
+
+- **Hazard affliction button on attack messages**: When a hazard (e.g. Poisoned Dart Trap) lands a hit with a weapon that has an associated poison/disease/curse item, an "Apply Affliction" button is now injected directly into the attack roll chat message (alongside Damage/Critical), rather than creating a separate message. Clicking the button prompts the initial save for the targeted token.
+
+## [2.0.2] - 2026-04-03
+
+### Changed
+
+- **Removed flashing animations**: Replaced pulsing/flashing animations on the floating affliction monitor indicator and chat message icons (save request, treatment request) with static styles for a less distracting UI.
+
+## [2.0.1] - 2026-03-31
+
+### Fixed
+
+- **Non-ASCII manual-handling keywords ignored**: `detectManualHandling` used `\b` word boundaries unconditionally, which silently failed for Cyrillic (e.g. "или", "тайный") and CJK (e.g. "秘密", "或") keywords since JS `\b` only matches ASCII word characters. Now uses space/punctuation boundaries for Cyrillic and plain substring matching for CJK locales.
+- **Non-ASCII condition names not matched in plain text**: `extractConditions` plain-text path used `\b` for all condition display names, causing Russian conditions like "тошнота" to never match. Now detects non-ASCII display names and applies appropriate boundary strategy per locale.
+- **"Each time you are exposed" multiple-exposure pattern not matching**: The regex `you(?:'re|are)` matched `you're` but not `you are` (with space). Fixed to `you(?:'re|\s+are)` in EN and RU locale files.
+
+## [2.0.0] - 2026-03-25
+
+### Added
+
+- **Referenced affliction detection**: When an affliction stage references another affliction, curse, or effect by name (e.g., "the target is exposed to the curse of flawed history"), the module now automatically detects the reference, finds the item on the attacking creature, and prompts a separate save for the target. Supports "exposed to", "contracts", and "afflicted with" patterns in EN, RU, and ZH.
+- **Effect-only item support**: Curse/disease/poison items without stages (just an "Effect" section) can now be parsed and applied as PF2e effects with rule elements. Penalties like "–2 status penalty to Recall Knowledge checks" are automatically converted to FlatModifier rules.
+- **Penalty parsing**: `extractBonuses` now handles status/circumstance/item penalty patterns (en-dash, em-dash, hyphen) in addition to bonuses. Added Recall Knowledge support to selector and predicate parsing.
+- **Origin actor tracking**: Affliction data now stores `originActorUuid` so referenced items can be looked up on the attacking creature when stage effects are applied.
+
+### Fixed
+
+- **Stage condition parsing false positive**: `detectManualHandling` used naive substring matching (`includes('or')`), causing words like "history" to falsely trigger manual handling and skip condition application. Now uses word-boundary regex (`\bor\b`) with HTML/enrichment stripping.
+
+## [1.8.1] - 2026-03-19
+
+### Fixed
+
+- **Apply Affliction target override**: The "Apply Affliction to Target" button on attack chat cards now respects the currently targeted token at click time. If exactly one token is targeted when the button is clicked, that token receives the affliction instead of the original attack target — allowing GMs to redirect afflictions without manually dragging via the HUD.
+
+## [1.8.0] - 2026-03-18
+
+### Added
+
+- **Starfinder 2e (SF2e) system support**: The module now works with both PF2e and SF2e systems. Since both systems share the same codebase, all features (affliction tracking, saves, counteract, treatment) work identically. Message flag namespaces are detected automatically at runtime.
+
+## [1.7.0] - 2026-03-17
+
+### Added
+
+- **Actor-based affliction storage for linked tokens**: Afflictions on linked tokens (PCs, named NPCs) are now stored on the actor document instead of the token document. This means afflictions persist across scene changes — no more navigating back to the original scene to manage them. Unlinked tokens (mooks, summons) continue to use per-token storage.
+- **Off-scene affliction management**: The Affliction Manager now shows afflictions for actors that have no token on the current scene, with an "(off-scene)" label. All management operations (edit, remove, clear all) work for off-scene actors.
+- **Off-scene time progression**: World time advancement now correctly processes afflictions for off-scene actors (onset countdown, max duration expiry, save due notifications).
+- **Affliction Monitor off-scene support**: The floating monitor indicator now includes off-scene actor afflictions in its count and tooltip.
+
+### Changed
+
+- **Automatic migration**: On first load after update, existing afflictions on linked tokens are automatically migrated from token flags to actor flags. This is a one-time operation.
+- **Full off-scene operation support**: All Affliction Manager actions (roll save, progress/regress stage, roll damage, treat, counteract, edit, remove) now work for off-scene actors. Saves post to chat with clickable roll buttons, and results are properly processed through the full save chain.
+
+### Fixed
+
+- **Compatibility with Image Hover module**: The floating monitor indicator no longer registers persistent global `mousemove`/`mouseup` listeners on `document`. These are now only attached during active drag operations, preventing interference with other modules' hover detection.
+- **Off-scene max duration tracking**: Fixed incorrect field usage (`durationElapsed` vs `maxDurationElapsed`) that could cause premature affliction removal for off-scene actors.
+- **Counteract confirmation button missing for off-scene actors**: The counteract roll message now stores `actorId` in its flags so the confirmation button renders correctly when the token is not on the current scene.
+
+## [1.6.6] - 2026-03-17
+
+### Fixed
+
+- **Apply Affliction button missing for spell item activations**: Spell-cast messages (e.g. Spider Sting) that lack `casting.embeddedSpell` or `context` flags now correctly show the Apply Affliction button. Added a fallback that parses affliction data directly from the rendered message content and origin rollOptions when the item can't be resolved via `fromUuid`.
+- **Save type not extracted from spell defense data**: `extractSaveType` now checks `item.system.defense.save.statistic` where PF2e spells store their save type, fixing incorrect Fortitude defaults for Will/Reflex spell saves.
+- **Affliction name uses spell name instead of embedded affliction name**: Spells containing an embedded affliction (e.g. Spider Sting containing Spider Venom) now correctly display the affliction name by extracting it from the description pattern `<strong>Name</strong> (poison/disease/curse)`.
+
+## [1.6.5] - 2026-03-14
+
+### Fixed
+
+- **Save type still defaulting to Fortitude**: The `@Check` enricher regex now handles PF2e's positional format (`@Check[will|dc:28]`) in addition to the keyed format (`@Check[type:will|dc:28]`). Also extract save type from roll note HTML when processing attack messages, matching how DC is already extracted.
+
+## [1.6.4] - 2026-03-09
+
+### Fixed
+
+- **Save type always Fortitude**: Afflictions that require Will or Reflex saves now correctly roll the proper save type instead of always rolling Fortitude. The save type is extracted from the item's system data, `@Check` enrichers, or `data-pf2-check` attributes in descriptions. Chat messages and button labels also display the correct save type.
+
+## [1.6.3] - 2026-03-08
+
+### Fixed
+
+- **Stage-less affliction button**: The "Apply Affliction to Target" button no longer appears for abilities that have poison/disease/curse traits but no actual affliction stages (e.g. Soul Eater's Mind-Numbing Touch).
+
+## [1.6.2] - 2026-03-08
+
+### Added
+
+- **Sticky Poison feat**: Automated support for the Sticky Poison alchemist feat. On critical failure or wrong damage type (poison expended without a save), a DC 5 flat check is rolled to retain the poison. On a successful hit, a DC 17 flat check is rolled; on success, the weapon stays poisoned until the end of the attacker's next turn.
+
+### Fixed
+
+- **Field Vial damage type**: Field Vial bonus damage now uses a properly typed `@Damage` enricher link (e.g. `@Damage[1d6[poison]]`) instead of a plain untyped roll, matching how all other damage in the module is displayed.
+
+## [1.6.1] - 2026-03-07
+
+### Fixed
+
+- **Russian parser**: Fixed stage, onset, and max duration parsing failing on Russian-translated items that use colons after labels (e.g. `Стадия 1:`, `Макс.продолжительность:`).
+- **Russian death detection**: Fixed `\b` word boundaries not working with Cyrillic text in JavaScript, causing death-stage detection to silently fail for Russian keywords.
+- **Russian AFFLICTION_SKIPPED message**: Improved wording to "В описании не указаны КС или Стадии, добавление не удалось".
+
+### Changed
+
+- **Locale architecture**: Moved label regex construction from the parser into individual locale files (`stageLabelRe`, `onsetLabelRe`, `maxDurationLabelRe`, `afterLabel`, `afterLabelOpt`), so each locale controls its own punctuation conventions.
+- **English fallback for untranslated items**: When the current locale fails to parse stages from an item description, the parser automatically retries with the English locale. This allows untranslated items to work in non-EN game sessions without duplicating English patterns in every locale.
+
+### Added
+
+- **Parser unit tests**: 56 tests covering stage extraction, DC, onset, max duration, conditions, damage, duration parsing, death detection, stage references, and EN fallback across all three locales (EN, RU, ZH).
+
+## [1.6.0] - 2026-03-06
+
+### Added
+
+- **Russian language support**: Added Russian (Thanks Alinarin) (`ru`) parser locale for automatic affliction parsing from item descriptions, including all condition names, damage types, duration units (with declension forms), structural headers, and pattern matching. Registered Russian in `module.json` languages.
+
 ## [1.5.0] - 2026-03-02
 
 ### Added

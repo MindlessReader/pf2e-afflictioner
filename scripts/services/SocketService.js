@@ -1,8 +1,22 @@
 import { MODULE_ID, DEGREE_OF_SUCCESS } from '../constants.js';
 import { VisualService } from './VisualService.js';
 import { AfflictionService } from './AfflictionService.js';
+import { FeatsService } from './FeatsService.js';
+import * as AfflictionStore from '../stores/AfflictionStore.js';
+import { getSystemFlags } from '../systemCompat.js';
 
 export class SocketService {
+  /**
+   * Resolve a token from tokenId, falling back to finding a linked token via actorId.
+   */
+  static _resolveToken(tokenId, actorId) {
+    let token = tokenId ? canvas.tokens.get(tokenId) : null;
+    if (!token && actorId) {
+      const actor = game.actors.get(actorId);
+      if (actor) token = AfflictionStore.findTokenForActor(actor);
+    }
+    return token;
+  }
   static socket = null;
 
   static degreeToString(degree) {
@@ -13,6 +27,111 @@ export class SocketService {
       [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: DEGREE_OF_SUCCESS.CRITICAL_FAILURE
     };
     return map[degree] || DEGREE_OF_SUCCESS.FAILURE;
+  }
+
+  static degreeLabel(degree) {
+    return {
+      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_SUCCESS'),
+      [DEGREE_OF_SUCCESS.SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.SUCCESS'),
+      [DEGREE_OF_SUCCESS.FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.FAILURE'),
+      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_FAILURE')
+    }[degree];
+  }
+
+  static degreeColor(degree) {
+    return {
+      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: '#4a7c2a',
+      [DEGREE_OF_SUCCESS.SUCCESS]: '#5a8c3a',
+      [DEGREE_OF_SUCCESS.FAILURE]: '#c45500',
+      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: '#8b0000'
+    }[degree];
+  }
+
+  static incapacitationNoticeHtml(degreeResult) {
+    if (!degreeResult?.incapacitationApplied) return '';
+
+    const notice = game.i18n.format('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INCAPACITATION_UPGRADED', {
+      from: this.degreeLabel(degreeResult.rawDegree),
+      to: this.degreeLabel(degreeResult.degree)
+    });
+
+    return `<p style="margin: 4px 0; padding: 6px 8px; font-size: 0.85em; color: #ffd166; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,209,102,0.45); border-radius: 4px;">
+          <i class="fas fa-arrow-up"></i> ${notice}
+        </p>`;
+  }
+
+  static saveModifierNoticeHtml(icon, color, text) {
+    return `<p style="margin: 4px 0; padding: 6px 8px; font-size: 0.85em; color: ${color}; background: rgba(0,0,0,0.45); border: 1px solid ${color}; border-radius: 4px;">
+          <i class="fas ${icon}"></i> ${text}
+        </p>`;
+  }
+
+  static immediateSaveModifierNotices(actor, affliction, degreeResult, saveType) {
+    if (!affliction || !degreeResult) return [];
+
+    const notices = [];
+    if (degreeResult.incapacitationApplied) {
+      notices.push(this.incapacitationNoticeHtml(degreeResult));
+    }
+
+    if (saveType === 'initial' && affliction.blowgunPoisonerCrit) {
+      const degradedDegree = FeatsService.degradeDegree(degreeResult.degree);
+      if (degradedDegree !== degreeResult.degree) {
+        notices.push(this.saveModifierNoticeHtml(
+          'fa-info-circle',
+          '#f5f5f5',
+          game.i18n.format('PF2E_AFFLICTIONER.FEATS.BLOWGUN_POISONER_APPLIED', {
+            targetName: actor?.name || 'Unknown',
+            afflictionName: affliction.name
+          })
+        ));
+      }
+    }
+
+    const recoveryFeature = saveType === 'stage' ? FeatsService.getImprovedRecoveryFeature(actor, affliction) : null;
+    if (recoveryFeature) {
+      const fastRecoveryChange = FeatsService.getFastRecoveryStageChange(degreeResult.degree, affliction.isVirulent);
+      if (fastRecoveryChange !== null) {
+        notices.push(this.saveModifierNoticeHtml(
+          'fa-bolt',
+          '#90ee90',
+          game.i18n.format('PF2E_AFFLICTIONER.FEATS.FAST_RECOVERY_STAGE_CHANGE', {
+            feature: recoveryFeature.name,
+            tokenName: actor?.name || 'Unknown',
+            afflictionName: affliction.name,
+            stages: Math.abs(fastRecoveryChange)
+          })
+        ));
+      }
+    }
+
+    return notices;
+  }
+
+  static async postImmediateSaveModifierNotice(token, actor, affliction, degreeResult, saveType) {
+    actor = actor || token?.actor;
+    const notices = this.immediateSaveModifierNotices(actor, affliction, degreeResult, saveType);
+    if (notices.length === 0) return;
+
+    const entityName = token?.name || actor?.name || 'Unknown';
+    const saveTypeLabel = saveType === 'initial'
+      ? game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INITIAL_SAVE')
+      : game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.STAGE_SAVE');
+    const gmWhisper = game.users.filter(u => u.isGM).map(u => u.id);
+
+    const content = `
+      <div class="pf2e-afflictioner-save-confirmation" style="border-left: 5px solid #ffd166; padding: 12px; background: rgba(0,0,0,0.1); border-radius: 4px; margin: 8px 0;">
+        <h3 style="margin: 0 0 8px 0;"><i class="fas fa-arrow-up"></i> ${affliction.name} - ${saveTypeLabel}</h3>
+        <p style="margin: 4px 0;"><strong>${entityName}</strong></p>
+        ${notices.join('')}
+      </div>
+    `;
+
+    await ChatMessage.create({
+      content,
+      speaker: token ? ChatMessage.getSpeaker({ token }) : ChatMessage.getSpeaker({ actor }),
+      whisper: gmWhisper
+    });
   }
 
   static initialize() {
@@ -35,6 +154,9 @@ export class SocketService {
     this.socket.register('syncButtonState', this.handleSyncButtonState.bind(this));
     this.socket.register('gmPromptCoatingDuration', this.gmPromptCoatingDuration.bind(this));
     this.socket.register('gmApplyWeaponCoating', this.gmApplyWeaponCoating.bind(this));
+    this.socket.register('gmRemoveWeaponCoating', this.gmRemoveWeaponCoating.bind(this));
+    this.socket.register('gmApplyWeaponInjection', this.gmApplyWeaponInjection.bind(this));
+    this.socket.register('gmRemoveWeaponInjection', this.gmRemoveWeaponInjection.bind(this));
 
     Hooks.on('pf2e.preReroll', this.onPf2ePreReroll.bind(this));
     Hooks.on('pf2e.reroll', this.onPf2eReroll.bind(this));
@@ -56,6 +178,54 @@ export class SocketService {
     }
   }
 
+  static async gmRemoveWeaponCoating(actorId, weaponId) {
+    if (!game.user.isGM) return false;
+    const { WeaponCoatingService } = await import('./WeaponCoatingService.js');
+    return WeaponCoatingService._removeCoatingFromActor(actorId, weaponId);
+  }
+
+  static async requestRemoveWeaponCoating(actorId, weaponId) {
+    if (!this.socket) return false;
+    try {
+      return await this.socket.executeAsGM('gmRemoveWeaponCoating', actorId, weaponId);
+    } catch (error) {
+      console.error('PF2e Afflictioner | Error requesting weapon coating removal:', error);
+      return false;
+    }
+  }
+
+  static async gmApplyWeaponInjection(actorId, weaponId, injectionParams) {
+    if (!game.user.isGM) return false;
+    const { WeaponCoatingService } = await import('./WeaponCoatingService.js');
+    return WeaponCoatingService._applyInjectionToActor(actorId, weaponId, injectionParams);
+  }
+
+  static async requestApplyWeaponInjection(actorId, weaponId, injectionParams) {
+    if (!this.socket) return false;
+    try {
+      return await this.socket.executeAsGM('gmApplyWeaponInjection', actorId, weaponId, injectionParams);
+    } catch (error) {
+      console.error('PF2e Afflictioner | Error requesting weapon injection load:', error);
+      return false;
+    }
+  }
+
+  static async gmRemoveWeaponInjection(actorId, weaponId) {
+    if (!game.user.isGM) return false;
+    const { WeaponCoatingService } = await import('./WeaponCoatingService.js');
+    return WeaponCoatingService._removeInjectionFromActor(actorId, weaponId);
+  }
+
+  static async requestRemoveWeaponInjection(actorId, weaponId) {
+    if (!this.socket) return false;
+    try {
+      return await this.socket.executeAsGM('gmRemoveWeaponInjection', actorId, weaponId);
+    } catch (error) {
+      console.error('PF2e Afflictioner | Error requesting weapon injection removal:', error);
+      return false;
+    }
+  }
+
   static async gmPromptCoatingDuration() {
     if (!game.user.isGM) return null;
     const { WeaponCoatingService } = await import('./WeaponCoatingService.js');
@@ -73,11 +243,11 @@ export class SocketService {
     }
   }
 
-  static async requestHandleSave(tokenId, afflictionId, rollMessageId, dc) {
+  static async requestHandleSave(tokenId, afflictionId, rollMessageId, dc, actorId = null) {
     if (!this.socket) return false;
 
     try {
-      await this.socket.executeAsGM('gmHandleSave', tokenId, afflictionId, rollMessageId, dc);
+      await this.socket.executeAsGM('gmHandleSave', tokenId, afflictionId, rollMessageId, dc, actorId);
       return true;
     } catch (error) {
       console.error('PF2e Afflictioner | Error requesting save handling:', error);
@@ -85,19 +255,20 @@ export class SocketService {
     }
   }
 
-  static async gmHandleSave(tokenId, afflictionId, rollMessageId, dc) {
+  static async gmHandleSave(tokenId, afflictionId, rollMessageId, dc, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+    if (!token && !actor) return;
 
     const { AfflictionService } = await import('./AfflictionService.js');
-    const AfflictionStoreModule = await import('../stores/AfflictionStore.js');
 
-    const affliction = AfflictionStoreModule.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) return;
 
-    const { MODULE_ID } = await import('../constants.js');
     const requireConfirmation = game.settings.get(MODULE_ID, 'requireSaveConfirmation');
 
     if (requireConfirmation) {
@@ -106,6 +277,7 @@ export class SocketService {
         await rollMessage.update({
           'flags.pf2e-afflictioner.needsConfirmation': true,
           'flags.pf2e-afflictioner.tokenId': tokenId,
+          'flags.pf2e-afflictioner.actorId': actorId || (token?.document?.actorLink ? token.actor?.id : undefined),
           'flags.pf2e-afflictioner.afflictionId': afflictionId,
           'flags.pf2e-afflictioner.saveType': 'stage',
           'flags.pf2e-afflictioner.dc': dc
@@ -116,19 +288,22 @@ export class SocketService {
       const message = game.messages.get(rollMessageId);
       const saveTotal = await this.getCurrentRollTotal(rollMessageId);
       const dieValue = AfflictionService.getDieValue(message);
+      const systemDegree = AfflictionService.getSystemSaveDegree(message, dc);
       if (saveTotal !== null) {
-        await AfflictionService.handleStageSave(token, affliction, saveTotal, dc, false, dieValue);
+        const degreeResult = AfflictionService.calculateAfflictionDegreeResult(saveTotal, dc, dieValue, actor, affliction, systemDegree);
+        await this.postImmediateSaveModifierNotice(token, actor, affliction, degreeResult, 'stage');
+        await AfflictionService.handleStageSave(token, affliction, saveTotal, dc, false, dieValue, actor, systemDegree);
       } else {
         console.error('PF2e Afflictioner | Failed to read save result for immediate application');
       }
     }
   }
 
-  static async requestHandleInitialSave(tokenId, afflictionId, rollMessageId, dc) {
+  static async requestHandleInitialSave(tokenId, afflictionId, rollMessageId, dc, actorId = null) {
     if (!this.socket) return false;
 
     try {
-      await this.socket.executeAsGM('gmHandleInitialSave', tokenId, afflictionId, rollMessageId, dc);
+      await this.socket.executeAsGM('gmHandleInitialSave', tokenId, afflictionId, rollMessageId, dc, actorId);
       return true;
     } catch (error) {
       console.error('PF2e Afflictioner | Error requesting initial save handling:', error);
@@ -136,19 +311,20 @@ export class SocketService {
     }
   }
 
-  static async gmHandleInitialSave(tokenId, afflictionId, rollMessageId, dc) {
+  static async gmHandleInitialSave(tokenId, afflictionId, rollMessageId, dc, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+    if (!token && !actor) return;
 
     const { AfflictionService } = await import('./AfflictionService.js');
-    const AfflictionStoreModule = await import('../stores/AfflictionStore.js');
 
-    const affliction = AfflictionStoreModule.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) return;
 
-    const { MODULE_ID } = await import('../constants.js');
     const requireConfirmation = game.settings.get(MODULE_ID, 'requireSaveConfirmation');
 
     if (requireConfirmation) {
@@ -157,6 +333,7 @@ export class SocketService {
         await rollMessage.update({
           'flags.pf2e-afflictioner.needsConfirmation': true,
           'flags.pf2e-afflictioner.tokenId': tokenId,
+          'flags.pf2e-afflictioner.actorId': actorId || (token?.document?.actorLink ? token.actor?.id : undefined),
           'flags.pf2e-afflictioner.afflictionId': afflictionId,
           'flags.pf2e-afflictioner.saveType': 'initial',
           'flags.pf2e-afflictioner.dc': dc
@@ -167,19 +344,22 @@ export class SocketService {
       const message = game.messages.get(rollMessageId);
       const saveTotal = await this.getCurrentRollTotal(rollMessageId);
       const dieValue = AfflictionService.getDieValue(message);
+      const systemDegree = AfflictionService.getSystemSaveDegree(message, dc);
       if (saveTotal !== null) {
-        await AfflictionService.handleInitialSave(token, affliction, saveTotal, dc, dieValue);
+        const degreeResult = AfflictionService.calculateAfflictionDegreeResult(saveTotal, dc, dieValue, actor, affliction, systemDegree);
+        await this.postImmediateSaveModifierNotice(token, actor, affliction, degreeResult, 'initial');
+        await AfflictionService.handleInitialSave(token, affliction, saveTotal, dc, dieValue, actor, systemDegree);
       } else {
         console.error('PF2e Afflictioner | Failed to read save result for immediate application');
       }
     }
   }
 
-  static async requestHandleTreatment(tokenId, afflictionId, total, dc) {
+  static async requestHandleTreatment(tokenId, afflictionId, total, dc, actorId = null, treaterActorId = null) {
     if (!this.socket) return false;
 
     try {
-      await this.socket.executeAsGM('gmHandleTreatment', tokenId, afflictionId, total, dc);
+      await this.socket.executeAsGM('gmHandleTreatment', tokenId, afflictionId, total, dc, actorId, treaterActorId);
       return true;
     } catch (error) {
       console.error('PF2e Afflictioner | Error requesting treatment handling:', error);
@@ -187,26 +367,29 @@ export class SocketService {
     }
   }
 
-  static async gmHandleTreatment(tokenId, afflictionId, total, dc) {
+  static async gmHandleTreatment(tokenId, afflictionId, total, dc, actorId, treaterActorId = null) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+    if (!token && !actor) return;
 
     const { TreatmentService } = await import('./TreatmentService.js');
-    const AfflictionStoreModule = await import('../stores/AfflictionStore.js');
 
-    const affliction = AfflictionStoreModule.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) return;
 
-    await TreatmentService.handleTreatmentResult(token, affliction, total, dc);
+    const treater = treaterActorId ? game.actors.get(treaterActorId) : null;
+    await TreatmentService.handleTreatmentResult(token, affliction, total, dc, actor, treater);
   }
 
-  static async requestHandleCounteract(tokenId, afflictionId, counteractRank, afflictionRank, degree) {
+  static async requestHandleCounteract(tokenId, afflictionId, counteractRank, afflictionRank, degree, actorId = null) {
     if (!this.socket) return false;
 
     try {
-      await this.socket.executeAsGM('gmHandleCounteract', tokenId, afflictionId, counteractRank, afflictionRank, degree);
+      await this.socket.executeAsGM('gmHandleCounteract', tokenId, afflictionId, counteractRank, afflictionRank, degree, actorId);
       return true;
     } catch (error) {
       console.error('PF2e Afflictioner | Error requesting counteract handling:', error);
@@ -214,22 +397,26 @@ export class SocketService {
     }
   }
 
-  static async gmHandleCounteract(tokenId, afflictionId, counteractRank, afflictionRank, degree) {
+  static async gmHandleCounteract(tokenId, afflictionId, counteractRank, afflictionRank, degree, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+    if (!token && !actor) return;
 
     const { CounteractService } = await import('./CounteractService.js');
-    const AfflictionStoreModule = await import('../stores/AfflictionStore.js');
 
-    const affliction = AfflictionStoreModule.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) return;
 
-    await CounteractService.handleCounteractResult(token, affliction, counteractRank, afflictionRank, degree);
+    await CounteractService.handleCounteractResult(token, affliction, counteractRank, afflictionRank, degree, actor);
   }
 
   static async postSaveConfirmation(token, affliction, rollMessageId, dc, saveType) {
+    const actor = token?.actor;
+    const entityName = token?.name || actor?.name || 'Unknown';
     const message = game.messages.get(rollMessageId);
     if (!message) {
       console.error('PF2e Afflictioner | Message not found for confirmation');
@@ -243,35 +430,26 @@ export class SocketService {
     }
 
     const dieValue = AfflictionService.getDieValue(message);
+    const systemDegree = AfflictionService.getSystemSaveDegree(message, dc);
 
-    const degreeConstant = AfflictionService.calculateDegreeOfSuccess(saveTotal, dc, dieValue);
-    const degree = this.degreeToString(degreeConstant);
-
-    const degreeText = {
-      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_SUCCESS'),
-      [DEGREE_OF_SUCCESS.SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.SUCCESS'),
-      [DEGREE_OF_SUCCESS.FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.FAILURE'),
-      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_FAILURE')
-    }[degree];
-
-    const degreeColor = {
-      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: '#4a7c2a',
-      [DEGREE_OF_SUCCESS.SUCCESS]: '#5a8c3a',
-      [DEGREE_OF_SUCCESS.FAILURE]: '#c45500',
-      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: '#8b0000'
-    }[degree];
+    const degreeResult = AfflictionService.calculateAfflictionDegreeResult(saveTotal, dc, dieValue, actor, affliction, systemDegree);
+    const degree = this.degreeToString(degreeResult.degree);
+    const degreeText = this.degreeLabel(degree);
+    const degreeColor = this.degreeColor(degree);
+    const incapacitationNotice = this.incapacitationNoticeHtml(degreeResult);
 
     const saveTypeLabel = saveType === 'initial' ? game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INITIAL_SAVE') : game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.STAGE_SAVE');
 
     const content = `
       <div class="pf2e-afflictioner-save-confirmation" style="border-left: 5px solid ${degreeColor}; padding: 12px; background: rgba(0,0,0,0.1); border-radius: 4px; margin: 8px 0;">
         <h3 style="margin: 0 0 8px 0;"><i class="fas fa-biohazard"></i> ${affliction.name} - ${saveTypeLabel}</h3>
-        <p style="margin: 4px 0;"><strong>${token.name}</strong> rolled <strong>${saveTotal}</strong> vs DC ${dc}</p>
+        <p style="margin: 4px 0;"><strong>${entityName}</strong> rolled <strong>${saveTotal}</strong> vs DC ${dc}</p>
         <p style="margin: 4px 0; color: ${degreeColor}; font-weight: bold;">Result: ${degreeText}</p>
+        ${incapacitationNotice}
         <p style="margin: 8px 0 4px 0; font-size: 0.9em; font-style: italic; color: #ccc;">${game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.AWAITING')}</p>
         <p style="margin: 4px 0; font-size: 0.85em; color: #999;">${game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.IF_REROLLED')}</p>
         <button class="affliction-confirm-save"
-                data-token-id="${token.id}"
+                data-token-id="${token?.id || ''}"${(token?.document?.actorLink && token?.actor) || (!token && actor) ? ` data-actor-id="${actor.id}"` : ''}
                 data-affliction-id="${affliction.id}"
                 data-roll-message-id="${rollMessageId}"
                 data-dc="${dc}"
@@ -284,13 +462,14 @@ export class SocketService {
 
     const confirmMsg = await ChatMessage.create({
       content,
-      speaker: ChatMessage.getSpeaker({ token: token }),
+      speaker: token ? ChatMessage.getSpeaker({ token }) : ChatMessage.getSpeaker({ actor }),
       whisper: game.users.filter(u => u.isGM).map(u => u.id),
       flags: {
         'pf2e-afflictioner': {
           isConfirmation: true,
           rollMessageId: rollMessageId,
-          tokenId: token.id,
+          tokenId: token?.id,
+          actorId: (token?.document?.actorLink ? token.actor?.id : undefined) || actor?.id,
           afflictionId: affliction.id,
           afflictionName: affliction.name,
           saveType: saveType,
@@ -318,8 +497,9 @@ export class SocketService {
       return total;
     }
 
-    if (message.flags?.pf2e?.context?.rollTotal !== undefined) {
-      total = message.flags.pf2e.context.rollTotal;
+    const sysFlags = getSystemFlags(message);
+    if (sysFlags?.context?.rollTotal !== undefined) {
+      total = sysFlags.context.rollTotal;
       return total;
     }
 
@@ -335,17 +515,17 @@ export class SocketService {
       messageId,
       hasRolls: !!message.rolls?.length,
       rolls: message.rolls,
-      flags: message.flags?.pf2e,
+      flags: getSystemFlags(message),
       contentPreview: message.content?.substring(0, 300)
     });
     return null;
   }
 
-  static async requestApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType) {
+  static async requestApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType, actorId = null) {
     if (!this.socket) return false;
 
     try {
-      await this.socket.executeAsGM('gmApplySaveConsequences', tokenId, afflictionId, rollMessageId, dc, saveType);
+      await this.socket.executeAsGM('gmApplySaveConsequences', tokenId, afflictionId, rollMessageId, dc, saveType, actorId);
       return true;
     } catch (error) {
       console.error('PF2e Afflictioner | Error requesting save consequence application:', error);
@@ -353,16 +533,18 @@ export class SocketService {
     }
   }
 
-  static async gmApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType) {
+  static async gmApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+    if (!token && !actor) return;
 
     const { AfflictionService } = await import('./AfflictionService.js');
-    const AfflictionStoreModule = await import('../stores/AfflictionStore.js');
 
-    const affliction = AfflictionStoreModule.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) return;
 
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -386,11 +568,12 @@ export class SocketService {
 
     const message = game.messages.get(rollMessageId);
     const dieValue = AfflictionService.getDieValue(message);
+    const systemDegree = AfflictionService.getSystemSaveDegree(message, dc);
 
     if (saveType === 'initial') {
-      await AfflictionService.handleInitialSave(token, affliction, saveTotal, dc, dieValue);
+      await AfflictionService.handleInitialSave(token, affliction, saveTotal, dc, dieValue, actor, systemDegree);
     } else {
-      await AfflictionService.handleStageSave(token, affliction, saveTotal, dc, false, dieValue);
+      await AfflictionService.handleStageSave(token, affliction, saveTotal, dc, false, dieValue, actor, systemDegree);
     }
   }
 
@@ -409,20 +592,20 @@ export class SocketService {
     }
   }
 
-  static async gmRemoveAffliction(tokenId, afflictionId) {
+  static async gmRemoveAffliction(tokenId, afflictionId, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    if (token) {
+      await AfflictionStore.removeAffliction(token, afflictionId);
+    } else if (actorId) {
+      const actor = game.actors.get(actorId);
+      if (actor) await AfflictionStore.removeAfflictionForActor(actor, afflictionId);
+    } else {
+      return;
+    }
 
-    const { MODULE_ID } = await import('../constants.js');
-    const afflictions = { ...token.document.getFlag(MODULE_ID, 'afflictions') ?? {} };
-    delete afflictions[afflictionId];
-
-    const path = `flags.${MODULE_ID}.afflictions`;
-    await token.document.update({ [path]: afflictions }, { diff: false });
-
-    await this.broadcastAfflictionChange(tokenId, '', 'removed');
+    await this.broadcastAfflictionChange(tokenId || actorId, '', 'removed');
   }
 
   static async requestUpdateAfflictions(tokenId, afflictions) {
@@ -440,17 +623,20 @@ export class SocketService {
     }
   }
 
-  static async gmUpdateAfflictions(tokenId, afflictions) {
+  static async gmUpdateAfflictions(tokenId, afflictions, actorId) {
     if (!game.user.isGM) return;
 
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
+    const token = this._resolveToken(tokenId, actorId);
+    if (token) {
+      await AfflictionStore.setAfflictions(token, afflictions);
+    } else if (actorId) {
+      const actor = game.actors.get(actorId);
+      if (actor) await actor.setFlag(MODULE_ID, 'afflictions', afflictions);
+    } else {
+      return;
+    }
 
-    const { MODULE_ID } = await import('../constants.js');
-    const path = `flags.${MODULE_ID}.afflictions`;
-    await token.document.update({ [path]: afflictions }, { diff: false });
-
-    await this.broadcastAfflictionChange(tokenId, '', 'updated');
+    await this.broadcastAfflictionChange(tokenId || actorId, '', 'updated');
   }
 
   static async broadcastRefreshIndicators(tokenId) {
@@ -480,10 +666,7 @@ export class SocketService {
     }
   }
 
-  static async notifyAfflictionChange(tokenId, _afflictionName, _type) {
-    const token = canvas.tokens.get(tokenId);
-    if (!token) return;
-
+  static async notifyAfflictionChange(_entityId, _afflictionName, _type) {
     const { AfflictionManager } = await import('../managers/AfflictionManager.js');
     if (AfflictionManager.currentInstance) {
       AfflictionManager.currentInstance.render({ force: true });
@@ -512,10 +695,19 @@ export class SocketService {
       this._lastRerollConfirmationFlags = {
         needsConfirmation: true,
         tokenId: oldMessage.flags['pf2e-afflictioner'].tokenId,
+        actorId: oldMessage.flags['pf2e-afflictioner'].actorId,
         afflictionId: oldMessage.flags['pf2e-afflictioner'].afflictionId,
         saveType: oldMessage.flags['pf2e-afflictioner'].saveType,
         dc: oldMessage.flags['pf2e-afflictioner'].dc
       };
+
+      const confirmationFlags = { ...this._lastRerollConfirmationFlags };
+      const speakerActorId = oldMessage.speaker?.actor;
+      Hooks.once('createChatMessage', async (newMsg) => {
+        if (!speakerActorId || newMsg.speaker?.actor === speakerActorId || newMsg.actor?.id === speakerActorId) {
+          await newMsg.update({ 'flags.pf2e-afflictioner': confirmationFlags });
+        }
+      });
     }
 
     if (oldMessage.flags?.['pf2e-afflictioner']?.needsCounteractConfirmation) {
@@ -572,36 +764,34 @@ export class SocketService {
     }
 
     const dieValue = AfflictionService.getDieValue(rollMessage);
+    const systemDegree = AfflictionService.getSystemSaveDegree(rollMessage, dc);
 
-    const degreeConstant = AfflictionService.calculateDegreeOfSuccess(saveTotal, dc, dieValue);
-    const degree = this.degreeToString(degreeConstant);
+    const flagActorId = flags.actorId;
+    const token = this._resolveToken(tokenId, flagActorId);
+    const actor = token?.actor || (flagActorId ? game.actors.get(flagActorId) : null);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : (actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null);
 
-    const degreeText = {
-      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_SUCCESS'),
-      [DEGREE_OF_SUCCESS.SUCCESS]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.SUCCESS'),
-      [DEGREE_OF_SUCCESS.FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.FAILURE'),
-      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: game.i18n.localize('PF2E_AFFLICTIONER.DEGREES.CRITICAL_FAILURE')
-    }[degree];
-
-    const degreeColor = {
-      [DEGREE_OF_SUCCESS.CRITICAL_SUCCESS]: '#4a7c2a',
-      [DEGREE_OF_SUCCESS.SUCCESS]: '#5a8c3a',
-      [DEGREE_OF_SUCCESS.FAILURE]: '#c45500',
-      [DEGREE_OF_SUCCESS.CRITICAL_FAILURE]: '#8b0000'
-    }[degree];
+    const degreeResult = AfflictionService.calculateAfflictionDegreeResult(saveTotal, dc, dieValue, actor, affliction, systemDegree);
+    const degree = this.degreeToString(degreeResult.degree);
+    const degreeText = this.degreeLabel(degree);
+    const degreeColor = this.degreeColor(degree);
+    const incapacitationNotice = this.incapacitationNoticeHtml(degreeResult);
 
     const saveTypeLabel = saveType === 'initial' ? game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INITIAL_SAVE') : game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.STAGE_SAVE');
-    const token = canvas.tokens.get(tokenId);
 
+    const actorIdAttr = flagActorId ? ` data-actor-id="${flagActorId}"` : '';
     const newContent = `
       <div class="pf2e-afflictioner-save-confirmation" style="border-left: 5px solid ${degreeColor}; padding: 12px; background: rgba(0,0,0,0.1); border-radius: 4px; margin: 8px 0;">
         <h3 style="margin: 0 0 8px 0;"><i class="fas fa-biohazard"></i> ${afflictionName} - ${saveTypeLabel}</h3>
         <p style="margin: 4px 0;"><strong>${token?.name || 'Token'}</strong> rolled <strong>${saveTotal}</strong> vs DC ${dc}</p>
         <p style="margin: 4px 0; color: ${degreeColor}; font-weight: bold;">Result: ${degreeText}</p>
+        ${incapacitationNotice}
         <p style="margin: 8px 0 4px 0; font-size: 0.9em; font-style: italic; color: #ccc;">${game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.AWAITING')}</p>
         <p style="margin: 4px 0; font-size: 0.85em; color: #ffa500;">${game.i18n.localize('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.UPDATED_FROM_REROLL')}</p>
         <button class="affliction-confirm-save"
-                data-token-id="${tokenId}"
+                data-token-id="${tokenId}"${actorIdAttr}
                 data-affliction-id="${afflictionId}"
                 data-roll-message-id="${flags.rollMessageId}"
                 data-dc="${dc}"

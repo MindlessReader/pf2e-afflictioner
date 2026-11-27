@@ -1,6 +1,25 @@
 {
   "PF2E_AFFLICTIONER": {
+    "ADDICTION": {
+      "NAME": "成瘾",
+      "ADD": "添加成瘾（旧版）",
+      "DRUG": "毒品名称",
+      "TAKE_DRUG": "服用毒品 / 成瘾豁免",
+      "MAXIMUM": "最高阶段：{stage}",
+      "SUPPRESSED": "症状抑制：{duration}",
+      "DROP_DRUG": "将毒品物品拖到此处，记录服用并请求成瘾豁免。",
+      "NO_DRUGS": "未找到毒品物品。请拖入毒品或使用手动输入。",
+      "INVALID_DRUG": "请选择具有毒品（drug）特征的物品。",
+      "MISSING_DC": "无法读取该毒品的强韧豁免DC。请输入其成瘾豁免DC。",
+      "HINT": "拖入毒品物品或在下方选择，名称与强韧豁免DC会自动读取。自定义毒品可使用手动输入。服用会抑制成瘾症状一天，并请求成瘾豁免。毒品的毒素效果需单独追踪。后续服用请使用相同名称。不会消耗物品。"
+    },
     "SETTINGS": {
+      "ENABLE_ADDICTION_RULES_NAME": "启用旧版成瘾规则",
+      "ENABLE_ADDICTION_RULES_HINT": "启用各毒品的成瘾历史、复发、每周恢复及一天的症状抑制。默认关闭。关闭时暂停成瘾自动化并隐藏服用按钮；已有记录和效果保留，直到GM移除。",
+      "POISON_SUCCESS_STAGE_ONE_NAME": "房规：初次豁免成功仍然中毒",
+      "POISON_SUCCESS_STAGE_ONE_HINT": "首次接触新毒素时，豁免成功仍会中毒，但最高阶段为1。大成功避免中毒。再次接触时豁免失败会解除限制，并正常提高阶段。潜伏期和恢复规则仍然适用。",
+      "ADJUST_AFFLICTION_DAMAGE_NAME": "应用精英/弱化生物的苦难伤害调整",
+      "ADJUST_AFFLICTION_DAMAGE_HINT": "若来源生物为精英，苦难伤害+2；若为弱化，伤害-2。禁用后使用基础伤害。适用于新生成的伤害卡和持续伤害；现有聊天卡保留原公式。",
       "EDITED_AFFLICTIONS_MENU": "已编辑苦难",
       "EDITED_AFFLICTIONS_LABEL": "管理已编辑的苦难",
       "EDITED_AFFLICTIONS_HINT": "查看和管理所有自定义的苦难定义",
@@ -219,6 +238,7 @@
       "CREATING_NEW": "正在创建新的 {name} 自定义设置"
     },
     "NOTIFICATIONS": {
+      "POISON_STAGE_ONE_CAP": "{tokenName}：{afflictionName}的最高阶段为1，直到再次接触时豁免失败（房规）。",
       "NO_DC_FOUND": "未在苦难物品 \"{itemName}\" 中找到 DC。",
       "RESISTED": "{tokenName} 抵抗了 {afflictionName}！",
       "AFFLICTED": "{tokenName} 受到 {afflictionName} 影响！",
@@ -249,13 +269,18 @@
       "CANNOT_COUNTERACT_RANK": "最高可反制环级 {maxRank}，但该苦难的环级为 {afflictionRank}。",
       "NO_STAGES_DEFINED": "苦难 {name} 未定义任何阶段",
       "MYTHIC_DC_APPLIED": "使用神话 DC {dc} 用于 {afflictionName}（基础 DC {baseDC}）",
-      "STAGE_ZERO": "{tokenName} 处于 {afflictionName} 的阶段 0 — 无激活效果"
+      "STAGE_ZERO": "{tokenName} 处于 {afflictionName} 的阶段 0 — 无激活效果",
+      "REFERENCED_NO_DC": "引用的苦难 \"{name}\"（来自 {parentName}）没有DC — 无法请求豁免",
+      "REFERENCED_RESISTED": "{tokenName} 抵抗了 {afflictionName}",
+      "REFERENCED_AFFLICTED": "{tokenName} 被 {afflictionName} 影响",
+      "RECOVERY_RESTRICTION_PREVENTED": "在特殊治疗成功前，{afflictionName} 无法降至阶段 {stage} 以下。",
+      "RECOVERY_RESTRICTION_CLEARED": "{tokenName} 的 {afflictionName} 恢复限制已解除。该病害仍处于阶段 {stage}，现在可以正常恢复。"
     },
     "FEATS": {
       "BLOWGUN_POISONER_APPLIED": "吹箭投毒者：{targetName} 对 {afflictionName} 的初始豁免被降低一个等级。",
       "BLOWGUN_POISONER_DEGRADED_TOOLTIP": "吹箭投毒者：豁免结果视为 {to}（实际骰出 {from}）",
-      "FAST_RECOVERY_STAGE_CHANGE": "快速恢复：{tokenName} 的豁免使 {afflictionName} 减少了 {stages} 个阶段。",
-      "FAST_RECOVERY_BUTTON_TOOLTIP": "快速恢复：阶段将减少 {stages} 级"
+      "FAST_RECOVERY_STAGE_CHANGE": "{feature}：{tokenName} 的豁免使 {afflictionName} 减少了 {stages} 个阶段。",
+      "FAST_RECOVERY_BUTTON_TOOLTIP": "{feature}：阶段将减少 {stages} 级"
     },
     "DEGREES": {
       "CRITICAL_SUCCESS": "大成功",
@@ -274,7 +299,7 @@
       "COULD_NOT_LOAD_ITEM": "无法加载物品",
       "COULD_NOT_LOAD_EFFECT": "无法加载效果",
       "COULD_NOT_PARSE": "无法从物品中解析苦难",
-      "ITEM_MUST_HAVE_TRAIT": "物品必须具有毒素或疾病特征",
+      "ITEM_MUST_HAVE_TRAIT": "物品必须具有毒素、疾病或诅咒特征",
       "ITEM_MUST_HAVE_TRAIT_FULL": "物品必须具有毒素、疾病或诅咒特征",
       "AFFLICTION_SKIPPED": "苦难没有有效的阶段或 DC，跳过",
       "DEFINITION_NOT_FOUND": "未找到已编辑的定义",
@@ -325,7 +350,8 @@
       "STAGE_SAVE": "阶段豁免",
       "AWAITING": "等待确认以应用后果...",
       "IF_REROLLED": "如果重骰，点击将使用最新结果",
-      "UPDATED_FROM_REROLL": "已根据重骰结果更新"
+      "UPDATED_FROM_REROLL": "已根据重骰结果更新",
+      "INCAPACITATION_UPGRADED": "Incapacitation upgraded the result from {from} to {to}."
     },
     "WEAPON_COATING": {
       "TAB_AFFLICTIONS": "苦难",
@@ -380,7 +406,29 @@
       "TOXICOLOGIST_APPLIED": "毒药学家：毒素伤害可作为强酸伤害造成",
       "FIELD_VIAL_HINT": "外勤药瓶：为首次命中添加伤害，回合结束后失效。",
       "FIELD_VIAL_HIT_TITLE": "外勤药瓶：{poisonName}",
-      "FIELD_VIAL_HIT_DESC": "{actorName} 使用 {weaponName} 攻击 — 来自外勤药瓶的额外 {damageType} 伤害。"
+      "FIELD_VIAL_HIT_DESC": "{actorName} 使用 {weaponName} 攻击 — 来自外勤药瓶的额外 {damageType} 伤害。",
+      "SELECT_INJECTION_POISON": "— select injection load —",
+      "LOAD_INJECTION_TOOLTIP": "Load injection weapon",
+      "LOAD_INJECTION_BTN": "Load Injection",
+      "LOAD_INJECTION_DONE": "Injection Loaded",
+      "REMOVE_INJECTION": "Remove injection load",
+      "INJECTION_REMOVE_SUCCESS": "Injection load removed",
+      "INJECTION_REMOVED": "{poisonName} injection load removed from {weaponName}",
+      "NO_INJECTION_WEAPONS": "No injection trait weapons available",
+      "INJECTION_TRAIT_LABEL": "injection",
+      "INJECTION_DIALOG_TITLE": "Load Injection Weapon",
+      "INJECTION_DIALOG_SELECT_LABEL": "Select an injection weapon to load with {poisonName}:",
+      "INJECTION_DIALOG_HINT": "Only weapons with the injection trait are shown.",
+      "INJECTION_LOADED": "{weaponName} loaded with {poisonName}",
+      "INJECTION_REPLACE_TITLE": "Replace Injection Load?",
+      "INJECTION_REPLACE_CONTENT": "{weaponName} is already loaded with {existingPoison}. Replace it?",
+      "INJECTION_HIT_TITLE": "Loaded Injection: {poisonName}",
+      "INJECTION_HIT_DESC": "{actorName} hit {targetName} with {weaponName}. Spend 1 Interact action to inject the loaded contents.",
+      "INJECTION_APPLY_BTN": "Inject {targetName}",
+      "INJECTION_NO_TARGET": "{actorName} hit with {weaponName}, but no target was found for the loaded injection.",
+      "INJECTION_NO_TARGET_HINT": "Target a token, then apply the loaded affliction manually if the injection action is used.",
+      "INJECTION_EFFECT_NAME": "Loaded Injection: {poisonName} ({weaponName})",
+      "INJECTION_EFFECT_DESCRIPTION": "{weaponName} is loaded with {poisonName} for the injection trait."
     },
     "VISHKANYA": {
       "DEBILITATION_TITLE": "选择衰弱效果",
@@ -453,31 +501,65 @@
       "ACTIVE_AFFLICTIONS_PLURAL": "激活的苦难",
       "CLICK_TOKEN_HINT": "点击指示物名称以打开该指示物的管理器"
     },
+    "REGION_BEHAVIOR": {
+      "TYPES": {
+        "AFFLICTION": {
+          "label": "Affliction"
+        }
+      },
+      "AFFLICTION_UUIDS": {
+        "label": "Affliction Item UUIDs",
+        "hint": "Item UUIDs to apply when a token enters this region. Separate multiple UUIDs with commas or new lines."
+      },
+      "ALLOW_MULTIPLE_EXPOSURES": {
+        "label": "Allow Multiple Exposures",
+        "hint": "If enabled, entering tokens already affected by a listed affliction are exposed again. If disabled, afflictions already on the token are skipped."
+      },
+      "AFFLICTION_ITEMS_LABEL": "Affliction Items",
+      "SKIP_EXISTING_AFFLICTION_UUIDS": {
+        "label": "Skip Existing Affliction UUIDs",
+        "hint": "Internal list of region affliction item UUIDs that should be skipped when already active on the entering token."
+      },
+      "SKIP_EXISTING_LABEL": "Skip active",
+      "SKIP_EXISTING_TOOLTIP": "Skip this affliction if the token already has it. Leave unchecked to allow multiple exposure.",
+      "DROP_PLACEHOLDER": "Drop affliction items here",
+      "UUID_PLACEHOLDER": "Item UUID",
+      "ADD_ITEM": "Add affliction item",
+      "REMOVE_ITEM": "Remove affliction item",
+      "AFFLICTION_ADDED": "Added {name} to the affliction region."
+    },
     "CHAT": {
       "GM_SECRET_SAVE_TITLE": "{afflictionName} - GM 秘密初始豁免",
       "HAS_BEEN_EXPOSED_TO": "暴露于",
-      "FORTITUDE_SAVE_DC": "DC {dc} 强韧豁免",
+      "SAVE_DC": "DC {dc} {saveType}豁免",
       "GM_MYSTERIOUS_REASON": "该苦难是秘密的 - GM 将在暗中进行豁免掷骰（暗骰）",
       "GM_REASON_PREFIX": "原因：",
       "GM_REASON_ONSET": "具有潜伏期",
       "GM_REASON_NO_EFFECTS": "阶段 1 无机制效果",
       "ROLL_BLIND_SAVE": "为 {actorName} 进行暗骰豁免",
       "GM_INFO": "GM 信息",
-      "FORTITUDE_SAVE_REQUIRED": "需要进行强韧豁免",
-      "NEEDS_FORTITUDE_SAVE": "需要进行一次强韧豁免",
+      "FORTITUDE_SAVE_REQUIRED": "需要进行{saveType}豁免",
+      "NEEDS_FORTITUDE_SAVE": "需要进行一次{saveType}豁免",
       "FORTITUDE_DC_PARENS": "(DC {dc})",
-      "ROLL_FORTITUDE_SAVE": "进行强韧豁免",
+      "ROLL_FORTITUDE_SAVE": "进行{saveType}豁免",
       "INITIAL_SAVE_HEADING": "{afflictionName} - 初始豁免",
-      "MAKE_FORTITUDE_RESIST": "进行一次强韧豁免以抵抗该苦难",
-      "MUST_MAKE_FORTITUDE": "必须进行一次强韧豁免",
+      "IMMUNITY_HEADING": "Affliction Immunity",
+      "IMMUNITY_NOTICE": "{tokenName} is immune to {afflictionName} ({type}).",
+      "MAKE_FORTITUDE_RESIST": "进行一次{saveType}豁免以抵抗该苦难",
+      "MUST_MAKE_FORTITUDE": "必须进行一次{saveType}豁免",
       "CURRENT_STAGE_LABEL": "当前阶段：",
       "VIRULENT_PARENS": "(恶性)",
       "VIRULENT_NOTE": "恶性：成功没有效果，大成功仅使阶段降低 1 级",
       "TREATMENT_BONUS_ACTIVE": "治疗加值激活",
       "SAVE_REQUIRED_HEADING": "需要进行 {afflictionName} 豁免",
+      "REFERENCED_SAVE_TITLE": "次要苦难：{afflictionName}",
+      "REFERENCED_SAVE_DESC": "<strong>{tokenName}</strong> 暴露于 <strong>{afflictionName}</strong>（由 {parentName} 触发）",
+      "ROLL_REFERENCED_SAVE": "进行 {saveType} 豁免",
       "DAMAGE_HEADING": "{afflictionName} 伤害",
       "TAKES_DAMAGE": "受到来自苦难的伤害",
       "DAMAGE_LABEL": "伤害：",
+      "UNHEALABLE_DAMAGE_ENTRY": "{afflictionName}：{amount} 点生命值",
+      "UNHEALABLE_DAMAGE_REMAINS": "治疗无法恢复苦难造成的伤害：{summary}。",
       "CLICK_DAMAGE_LINK": "点击上方的伤害链接进行掷骰并应用",
       "TARGET_ACTOR": "目标 {actorName}",
       "CHOOSE_ONE": "选择其中一项：",

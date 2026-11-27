@@ -1,6 +1,6 @@
 import * as AfflictionDefinitionStore from '../stores/AfflictionDefinitionStore.js';
 import { AfflictionParser } from './AfflictionParser.js';
-import { PF2E_CONDITIONS } from '../constants.js';
+import { DEFAULT_AFFLICTION_ICON, PF2E_CONDITIONS } from '../constants.js';
 
 export class AfflictionEditorService {
   static hasEditedVersion(afflictionData) {
@@ -27,6 +27,8 @@ export class AfflictionEditorService {
     if (editedDef.isVirulent !== undefined) merged.isVirulent = editedDef.isVirulent;
     if (editedDef.hasPrimaMateria !== undefined) merged.hasPrimaMateria = editedDef.hasPrimaMateria;
     if (editedDef.stageZero !== undefined) merged.stageZero = editedDef.stageZero;
+    if (editedDef.recoveryRestriction !== undefined) merged.recoveryRestriction = editedDef.recoveryRestriction;
+    if (editedDef.img !== undefined) merged.img = editedDef.img;
 
     return merged;
   }
@@ -169,6 +171,7 @@ export class AfflictionEditorService {
       type: afflictionData.type || 'affliction',
       dc: afflictionData.dc || 15,
       saveType: afflictionData.saveType || 'fortitude',
+      img: afflictionData.img || DEFAULT_AFFLICTION_ICON,
       isVirulent: afflictionData.isVirulent || false,
       hasPrimaMateria: afflictionData.hasPrimaMateria || false,
       stageZero: afflictionData.stageZero || null,
@@ -178,6 +181,7 @@ export class AfflictionEditorService {
       onsetConditions: afflictionData.onsetConditions || [],
       onsetWeakness: afflictionData.onsetWeakness || [],
       maxDuration: afflictionData.maxDuration || null,
+      recoveryRestriction: afflictionData.recoveryRestriction || null,
       stages: afflictionData.stages || [],
       sourceItemUuid: afflictionData.sourceItemUuid || null
     };

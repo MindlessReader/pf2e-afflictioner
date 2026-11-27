@@ -3,13 +3,81 @@
  * Save requests and treatment requests
  */
 /* Save request styling in chat */
+ol#chat-log,
+ul#chat-log,
+#chat ol#chat-log,
+#chat ul#chat-log,
+#sidebar #chat-log,
+.chat-log,
+ol.chat-log,
+ul.chat-log,
+ol:has(> li.chat-message),
+ul:has(> li.chat-message) {
+  padding-left: 0 !important;
+  padding-inline-start: 0 !important;
+}
+
+/* Stage changes contain variable-length PF2e enrichers and must grow with them. */
+.pf2e-afflictioner-stage-change {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.pf2e-afflictioner-stage-change > *,
+.pf2e-afflictioner-stage-change__header {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pf2e-afflictioner-stage-change__heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf2e-afflictioner-stage-change__summary,
+.pf2e-afflictioner-stage-change__note,
+.pf2e-afflictioner-stage-change__effects {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pf2e-afflictioner-stage-change__effects :is(a.content-link, a.inline-roll, a.inline-check) {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.pf2e-afflictioner-stage-change .affliction-target-token {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .pf2e-afflictioner-save-request {
+  box-sizing: border-box;
+  max-width: 100%;
   background: linear-gradient(135deg, rgba(139, 0, 0, 0.15) 0%, rgba(139, 0, 0, 0.05) 100%);
   border: 2px solid rgba(139, 0, 0, 0.3);
   border-left: 4px solid #8b0000;
   border-radius: 8px;
-  padding: 12px;
-  margin: 8px 0;
+  padding: 10px;
+  margin: 0;
 }
 
 .pf2e-afflictioner-save-request h3 {
@@ -18,10 +86,11 @@
   font-size: 16px;
   align-items: center;
   gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 .pf2e-afflictioner-save-request h3 i {
-  animation: pulse-danger 2s ease-in-out infinite;
+  color: #8b0000;
 }
 
 .pf2e-afflictioner-save-request p {
@@ -30,7 +99,10 @@
 }
 
 .pf2e-afflictioner-save-request button {
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 10px;
   margin-top: 10px;
   background: linear-gradient(135deg, #8b0000 0%, #a00000 100%);
@@ -41,6 +113,9 @@
   border-radius: 6px;
   transition: all 0.2s ease;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
 }
 
 .pf2e-afflictioner-save-request button:hover {
@@ -87,20 +162,8 @@
 }
 
 .pf2e-afflictioner-treatment-request h3 i {
-  animation: pulse-treatment 2s ease-in-out infinite;
+  color: var(--afflictioner-poison);
   filter: drop-shadow(0 0 4px rgba(74, 124, 42, 0.6));
-}
-
-@keyframes pulse-treatment {
-  0%,
-  100% {
-    color: var(--afflictioner-poison);
-    filter: drop-shadow(0 0 4px rgba(74, 124, 42, 0.6));
-  }
-  50% {
-    color: #5a9c3a;
-    filter: drop-shadow(0 0 8px rgba(90, 156, 58, 0.8));
-  }
 }
 
 .pf2e-afflictioner-treatment-request p {
@@ -476,8 +539,9 @@
   display: none !important;
 }
 
-/* Coat Weapon button on injury item chat cards */
-.pf2e-afflictioner-coat-weapon-btn {
+/* Coat/load buttons on injury item chat cards */
+.pf2e-afflictioner-coat-weapon-btn,
+.pf2e-afflictioner-load-injection-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -499,6 +563,13 @@
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
+.pf2e-afflictioner-load-injection-btn {
+  background: linear-gradient(135deg, #315f64 0%, #417a7f 100%);
+  border-color: #25484c;
+  border-bottom-color: #183236;
+  color: #d7f2f0;
+}
+
 .pf2e-afflictioner-coat-weapon-btn:hover {
   background: linear-gradient(135deg, #4a8c28 0%, #5aaa36 100%);
   border-color: #3a7020;
@@ -507,17 +578,28 @@
   box-shadow: 0 5px 12px rgba(58, 110, 26, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-.pf2e-afflictioner-coat-weapon-btn:active {
+.pf2e-afflictioner-load-injection-btn:hover {
+  background: linear-gradient(135deg, #417a7f 0%, #51979d 100%);
+  border-color: #315f64;
+  color: #ecfffd;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 12px rgba(49, 95, 100, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.pf2e-afflictioner-coat-weapon-btn:active,
+.pf2e-afflictioner-load-injection-btn:active {
   transform: translateY(0);
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
-.pf2e-afflictioner-coat-weapon-btn i {
+.pf2e-afflictioner-coat-weapon-btn i,
+.pf2e-afflictioner-load-injection-btn i {
   font-size: 0.95em;
   filter: drop-shadow(0 0 3px rgba(160, 255, 80, 0.3));
 }
 
-.pf2e-afflictioner-coat-weapon-btn:disabled {
+.pf2e-afflictioner-coat-weapon-btn:disabled,
+.pf2e-afflictioner-load-injection-btn:disabled {
   background: linear-gradient(135deg, #2a3d1e 0%, #314823 100%);
   border-color: #2a3820;
   color: #6a8f55;
@@ -527,7 +609,8 @@
   opacity: 0.7;
 }
 
-.pf2e-afflictioner-coat-weapon-btn:disabled i {
+.pf2e-afflictioner-coat-weapon-btn:disabled i,
+.pf2e-afflictioner-load-injection-btn:disabled i {
   filter: none;
 }
 
@@ -593,4 +676,124 @@
 
 .pf2e-afflictioner-counteract-request button i {
   margin-right: 6px;
+}
+
+/* Apply hazard affliction button — injected directly into attack roll messages */
+.pf2e-afflictioner-apply-hazard-btn {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px 14px;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #8b0000 0%, #a00000 100%);
+  border: 1px solid #6a0000;
+  border-bottom: 2px solid #4a0000;
+  color: white;
+  font-weight: 600;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.18s ease;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.pf2e-afflictioner-apply-hazard-btn:hover {
+  background: linear-gradient(135deg, #a00000 0%, #b81010 100%);
+  border-color: #800000;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 12px rgba(139, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.pf2e-afflictioner-apply-hazard-btn:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
+.pf2e-afflictioner-apply-hazard-btn:disabled {
+  background: linear-gradient(135deg, #3d1a1a 0%, #4a2020 100%);
+  border-color: #3a1818;
+  color: #8f6060;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+  opacity: 0.7;
+}
+
+.pf2e-afflictioner-apply-hazard-btn i {
+  font-size: 0.95em;
+  filter: drop-shadow(0 0 3px rgba(255, 80, 80, 0.3));
+}
+
+.pf2e-afflictioner-apply-hazard-btn:disabled i {
+  filter: none;
+}
+
+/* Apply affliction button — injected onto item card messages */
+.pf2e-afflictioner-apply-item-affliction {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px 14px;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #8b0000 0%, #a00000 100%);
+  border: 1px solid #6a0000;
+  border-bottom: 2px solid #4a0000;
+  color: white;
+  font-weight: 600;
+  font-size: 0.9em;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.18s ease;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.pf2e-afflictioner-apply-item-affliction:hover {
+  background: linear-gradient(135deg, #a00000 0%, #b81010 100%);
+  border-color: #800000;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 12px rgba(139, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.pf2e-afflictioner-apply-item-affliction:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
+.pf2e-afflictioner-apply-item-affliction:disabled {
+  background: linear-gradient(135deg, #3d1a1a 0%, #4a2020 100%);
+  border-color: #3a1818;
+  color: #8f6060;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+  opacity: 0.7;
+}
+
+.pf2e-afflictioner-apply-item-affliction i {
+  font-size: 0.95em;
+  filter: drop-shadow(0 0 3px rgba(255, 80, 80, 0.3));
+}
+
+.pf2e-afflictioner-apply-item-affliction:disabled i {
+  filter: none;
 }

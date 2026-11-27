@@ -5,8 +5,13 @@
   </div>
 
   <div class="drop-zone">
-    <i class="fas fa-file-medical"></i>
-    <p>{{localize 'PF2E_AFFLICTIONER.DIALOG.DROP_ITEM'}}</p>
+    {{#if addictionMode}}
+      <i class="fas fa-flask"></i>
+      <p>{{localize 'PF2E_AFFLICTIONER.ADDICTION.DROP_DRUG'}}</p>
+    {{else}}
+      <i class="fas fa-file-medical"></i>
+      <p>{{localize 'PF2E_AFFLICTIONER.DIALOG.DROP_ITEM'}}</p>
+    {{/if}}
   </div>
 
   {{#if hasItems}}
@@ -36,9 +41,22 @@
           {{/each}}
         </div>
       {{/if}}
+
+      {{#if savedCustomAfflictions.length}}
+        <h4>{{localize 'PF2E_AFFLICTIONER.DIALOG.SAVED_CUSTOM_ITEMS'}}</h4>
+        <div class="item-grid">
+          {{#each savedCustomAfflictions}}
+            <button type="button" class="item-button" data-action="addSavedCustom" data-key="{{key}}">
+              <img src="{{img}}" alt="{{name}}" />
+              <span class="item-name">{{name}}</span>
+              <span class="item-type">{{type}} • DC {{dc}} • {{stageCount}} stage{{#unless (eq stageCount 1)}}s{{/unless}}</span>
+            </button>
+          {{/each}}
+        </div>
+      {{/if}}
     </div>
   {{else}}
-    <p class="no-items">{{localize 'PF2E_AFFLICTIONER.DIALOG.NO_ITEMS'}}</p>
+    <p class="no-items">{{#if addictionMode}}{{localize 'PF2E_AFFLICTIONER.ADDICTION.NO_DRUGS'}}{{else}}{{localize 'PF2E_AFFLICTIONER.DIALOG.NO_ITEMS'}}{{/if}}</p>
   {{/if}}
 
   <div class="dialog-buttons">

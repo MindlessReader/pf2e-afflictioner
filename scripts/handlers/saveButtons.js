@@ -1,9 +1,42 @@
 import * as AfflictionStore from '../stores/AfflictionStore.js';
+import { getSystemFlags } from '../systemCompat.js';
+
+const BLIND_MESSAGE_MODE = 'blind';
 
 export function registerSaveButtonHandlers(root) {
   registerInitialSaveButtons(root);
   registerStageSaveButtons(root);
   registerConfirmationButtons(root);
+  registerReferencedSaveButtons(root);
+}
+
+function getAfflictionTraitRollOptions(affliction) {
+  const traits = [
+    affliction?.type,
+    ...(Array.isArray(affliction?.traits) ? affliction.traits : []),
+  ].filter(trait => typeof trait === 'string' && trait.trim().length > 0)
+    .map(trait => trait.trim().toLowerCase());
+
+  const uniqueTraits = [...new Set(traits)];
+  return [
+    ...uniqueTraits,
+    ...uniqueTraits.map(trait => `item:trait:${trait}`),
+  ];
+}
+
+/** One-shot feat modifiers stored on the affliction (Pinpoint Poisoner, Coral Detoxification...). */
+export function buildSaveRollModifiers(affliction) {
+  const Modifier = game.pf2e?.Modifier;
+  const stored = Array.isArray(affliction?.saveModifiers) ? affliction.saveModifiers : [];
+  if (!Modifier || stored.length === 0) return [];
+  return stored.map(m => new Modifier({ label: m.label, modifier: m.value, type: m.type || 'circumstance' }));
+}
+
+function getCheckDialogRollOptions(event) {
+  const skipDefault = !(game.user?.settings?.showCheckDialogs ?? true);
+  return {
+    skipDialog: event?.shiftKey ? !skipDefault : skipDefault,
+  };
 }
 
 function registerInitialSaveButtons(root) {
@@ -12,16 +45,24 @@ function registerInitialSaveButtons(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
       const afflictionId = btn.dataset.afflictionId;
       const dc = parseInt(btn.dataset.dc);
 
-      const token = canvas.tokens.get(tokenId);
-      if (!token) {
+      let token = tokenId ? canvas.tokens.get(tokenId) : null;
+      if (!token && actorId) {
+        token = AfflictionStore.findTokenForActor(game.actors.get(actorId));
+      }
+
+      const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+      if (!actor) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
         return;
       }
 
-      let affliction = AfflictionStore.getAffliction(token, afflictionId);
+      let affliction = token
+        ? AfflictionStore.getAffliction(token, afflictionId)
+        : AfflictionStore.getAfflictionForActor(actor, afflictionId);
       if (!affliction) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
         return;
@@ -38,30 +79,37 @@ function registerInitialSaveButtons(root) {
       const currentDC = affliction.dc || dc;
 
       const { StoryframeIntegrationService } = await import('../services/StoryframeIntegrationService.js');
-      const sentToStoryframe = await StoryframeIntegrationService.sendSaveRequest(token, affliction, 'initial');
+      const sentToStoryframe = token
+        ? await StoryframeIntegrationService.sendSaveRequest(token, affliction, 'initial')
+        : false;
 
       if (sentToStoryframe) {
         btn.disabled = true;
         return;
       }
 
-      const actor = token.actor;
-
       const isBlindRoll = btn.dataset.blindRoll === 'true' || actor.type === 'npc';
 
       let rollMessageId = null;
       Hooks.once('createChatMessage', (message) => {
-        if (message.actor?.id === actor.id && message.flags?.pf2e?.context?.type === 'saving-throw') {
+        if (message.actor?.id === actor.id && getSystemFlags(message)?.context?.type === 'saving-throw') {
           rollMessageId = message.id;
         }
       });
 
-      const rollOptions = { dc: { value: currentDC } };
-      if (isBlindRoll) {
-        rollOptions.rollMode = CONST.DICE_ROLL_MODES.BLIND;
+      const rollOptions = { dc: { value: currentDC }, ...getCheckDialogRollOptions(event) };
+      const traitRollOptions = getAfflictionTraitRollOptions(affliction);
+      if (traitRollOptions.length > 0) {
+        rollOptions.extraRollOptions = traitRollOptions;
       }
+      if (isBlindRoll) {
+        rollOptions.messageMode = BLIND_MESSAGE_MODE;
+      }
+      const saveModifiers = buildSaveRollModifiers(affliction);
+      if (saveModifiers.length > 0) rollOptions.modifiers = saveModifiers;
 
-      await actor.saves.fortitude.roll(rollOptions);
+      const saveKey = affliction.saveType || 'fortitude';
+      await actor.saves[saveKey].roll(rollOptions);
 
       await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -70,7 +118,7 @@ function registerInitialSaveButtons(root) {
       }
 
       const { SocketService } = await import('../services/SocketService.js');
-      await SocketService.requestHandleInitialSave(tokenId, afflictionId, rollMessageId, currentDC);
+      await SocketService.requestHandleInitialSave(tokenId, afflictionId, rollMessageId, currentDC, actorId);
 
       btn.disabled = true;
 
@@ -115,16 +163,24 @@ function registerStageSaveButtons(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
       const afflictionId = btn.dataset.afflictionId;
       const dc = parseInt(btn.dataset.dc);
 
-      const token = canvas.tokens.get(tokenId);
-      if (!token) {
+      let token = tokenId ? canvas.tokens.get(tokenId) : null;
+      if (!token && actorId) {
+        token = AfflictionStore.findTokenForActor(game.actors.get(actorId));
+      }
+
+      const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+      if (!actor) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
         return;
       }
 
-      let affliction = AfflictionStore.getAffliction(token, afflictionId);
+      let affliction = token
+        ? AfflictionStore.getAffliction(token, afflictionId)
+        : AfflictionStore.getAfflictionForActor(actor, afflictionId);
       if (!affliction) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
         return;
@@ -141,28 +197,35 @@ function registerStageSaveButtons(root) {
       const currentDC = affliction.dc || dc;
 
       const { StoryframeIntegrationService } = await import('../services/StoryframeIntegrationService.js');
-      const sentToStoryframe = await StoryframeIntegrationService.sendSaveRequest(token, affliction, 'stage');
+      const sentToStoryframe = token
+        ? await StoryframeIntegrationService.sendSaveRequest(token, affliction, 'stage')
+        : false;
 
       if (sentToStoryframe) {
         btn.disabled = true;
         return;
       }
 
-      const actor = token.actor;
-
       let rollMessageId = null;
       Hooks.once('createChatMessage', (message) => {
-        if (message.actor?.id === actor.id && message.flags?.pf2e?.context?.type === 'saving-throw') {
+        if (message.actor?.id === actor.id && getSystemFlags(message)?.context?.type === 'saving-throw') {
           rollMessageId = message.id;
         }
       });
 
-      const stageRollOptions = { dc: { value: currentDC } };
-      if (actor.type === 'npc') {
-        stageRollOptions.rollMode = CONST.DICE_ROLL_MODES.BLIND;
+      const stageRollOptions = { dc: { value: currentDC }, ...getCheckDialogRollOptions(event) };
+      const traitRollOptions = getAfflictionTraitRollOptions(affliction);
+      if (traitRollOptions.length > 0) {
+        stageRollOptions.extraRollOptions = traitRollOptions;
       }
+      if (actor.type === 'npc') {
+        stageRollOptions.messageMode = BLIND_MESSAGE_MODE;
+      }
+      const stageSaveModifiers = buildSaveRollModifiers(affliction);
+      if (stageSaveModifiers.length > 0) stageRollOptions.modifiers = stageSaveModifiers;
 
-      await actor.saves.fortitude.roll(stageRollOptions);
+      const saveKey = affliction.saveType || 'fortitude';
+      await actor.saves[saveKey].roll(stageRollOptions);
 
       await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -171,7 +234,7 @@ function registerStageSaveButtons(root) {
       }
 
       const { SocketService } = await import('../services/SocketService.js');
-      await SocketService.requestHandleSave(tokenId, afflictionId, rollMessageId, currentDC);
+      await SocketService.requestHandleSave(tokenId, afflictionId, rollMessageId, currentDC, actorId);
 
       btn.disabled = true;
 
@@ -216,17 +279,82 @@ function registerConfirmationButtons(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
       const afflictionId = btn.dataset.afflictionId;
       const rollMessageId = btn.dataset.rollMessageId;
       const dc = parseInt(btn.dataset.dc);
       const saveType = btn.dataset.saveType;
 
       const { SocketService } = await import('../services/SocketService.js');
-      await SocketService.requestApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType);
+      await SocketService.requestApplySaveConsequences(tokenId, afflictionId, rollMessageId, dc, saveType, actorId);
 
       btn.disabled = true;
       btn.textContent = game.i18n.localize('PF2E_AFFLICTIONER.BUTTONS.APPLIED');
       btn.style.opacity = '0.5';
+    });
+  });
+}
+
+function registerReferencedSaveButtons(root) {
+  const buttons = root.querySelectorAll('.affliction-roll-referenced-save');
+  buttons.forEach(button => {
+    button.addEventListener('click', async (event) => {
+      const btn = event.currentTarget;
+      const tokenId = btn.dataset.tokenId;
+      const dc = parseInt(btn.dataset.dc);
+      const saveType = btn.dataset.saveType || 'fortitude';
+      const refData = JSON.parse(decodeURIComponent(btn.dataset.refData));
+
+      const token = tokenId ? canvas.tokens.get(tokenId) : null;
+      const actor = token?.actor;
+      if (!actor) {
+        ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
+        return;
+      }
+
+      // Roll the save
+      const isNpc = actor.type === 'npc';
+      const rollOptions = { dc: { value: dc }, ...getCheckDialogRollOptions(event) };
+      const traitRollOptions = getAfflictionTraitRollOptions(refData);
+      if (traitRollOptions.length > 0) {
+        rollOptions.extraRollOptions = traitRollOptions;
+      }
+      if (isNpc) rollOptions.messageMode = BLIND_MESSAGE_MODE;
+
+      let rollMessage = null;
+      Hooks.once('createChatMessage', (message) => {
+        if (message.actor?.id === actor.id && getSystemFlags(message)?.context?.type === 'saving-throw') {
+          rollMessage = message;
+        }
+      });
+
+      await actor.saves[saveType].roll(rollOptions);
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      if (!rollMessage) {
+        rollMessage = game.messages.contents[game.messages.contents.length - 1];
+      }
+
+      // Determine degree of success
+      const { AfflictionService } = await import('../services/AfflictionService.js');
+      const roll = rollMessage?.rolls?.[0];
+      if (!roll) return;
+
+      const dieValue = AfflictionService.getDieValue(roll);
+      const degree = AfflictionService.getSystemSaveDegree(rollMessage, dc)
+        || AfflictionService.calculateDegreeOfSuccess(roll.total, dc, dieValue);
+
+      await AfflictionService.applyEffectOnlyResult(token, refData, degree);
+
+      btn.disabled = true;
+      btn.style.opacity = '0.5';
+      btn.style.cursor = 'default';
+
+      const { DEGREE_OF_SUCCESS } = await import('../constants.js');
+      const success = degree === DEGREE_OF_SUCCESS.CRITICAL_SUCCESS || degree === DEGREE_OF_SUCCESS.SUCCESS;
+      btn.innerHTML = success
+        ? `<i class="fas fa-shield-alt"></i> ${game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.REFERENCED_RESISTED', { tokenName: token.name, afflictionName: refData.name })}`
+        : `<i class="fas fa-skull-crossbones"></i> ${game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.REFERENCED_AFFLICTED', { tokenName: token.name, afflictionName: refData.name })}`;
     });
   });
 }
@@ -239,7 +367,7 @@ export async function injectConfirmationButton(message, root) {
   if (root.querySelector('.affliction-confirm-save')) return;
 
   const flags = message.flags['pf2e-afflictioner'];
-  const { tokenId, afflictionId, saveType, dc } = flags;
+  const { tokenId, actorId, afflictionId, saveType, dc } = flags;
 
   const { AfflictionService } = await import('../services/AfflictionService.js');
   const roll = message.rolls?.[0];
@@ -247,7 +375,14 @@ export async function injectConfirmationButton(message, root) {
 
   const saveTotal = roll.total;
   const dieValue = AfflictionService.getDieValue(message);
-  const degreeConstant = AfflictionService.calculateDegreeOfSuccess(saveTotal, dc, dieValue);
+  const token = canvas?.tokens?.get(tokenId);
+  const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+  const affliction = token
+    ? AfflictionStore.getAffliction(token, afflictionId)
+    : (actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null);
+  const systemDegree = AfflictionService.getSystemSaveDegree(message, dc);
+  const degreeResult = AfflictionService.calculateAfflictionDegreeResult(saveTotal, dc, dieValue, actor, affliction, systemDegree);
+  const degreeConstant = degreeResult.degree;
 
   const { DEGREE_OF_SUCCESS } = await import('../constants.js');
   const degreeMap = {
@@ -285,9 +420,7 @@ export async function injectConfirmationButton(message, root) {
   let effectiveDegree = degree;
   let blowgunPoisonerActive = false;
   if (saveType === 'initial') {
-    const token = canvas?.tokens?.get(tokenId);
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    if (affliction) {
       if (affliction?.blowgunPoisonerCrit) {
         const { FeatsService } = await import('../services/FeatsService.js');
         const degraded = FeatsService.degradeDegree(degree);
@@ -302,27 +435,21 @@ export async function injectConfirmationButton(message, root) {
   // Pernicious Poison: show indicator on initial saves when target succeeds
   let perniciousPoisonActive = false;
   if (saveType === 'initial' && effectiveDegree === DEGREE_OF_SUCCESS.SUCCESS) {
-    const token = canvas?.tokens?.get(tokenId);
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
-      if (affliction?.perniciousPoisonLevel > 0) {
-        perniciousPoisonActive = true;
-      }
+    if (affliction?.perniciousPoisonLevel > 0) {
+      perniciousPoisonActive = true;
     }
   }
 
   // Fast Recovery: show extra stage-reduction indicator on stage saves
   let fastRecoveryStages = 0;
+  let recoveryFeature = null;
   if (saveType === 'stage') {
-    const token = canvas?.tokens?.get(tokenId);
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
-      if (affliction) {
-        const { FeatsService } = await import('../services/FeatsService.js');
-        if (FeatsService.hasFastRecovery(token.actor)) {
-          const frChange = FeatsService.getFastRecoveryStageChange(degree, affliction.isVirulent);
-          if (frChange !== null) fastRecoveryStages = Math.abs(frChange);
-        }
+    if (affliction) {
+      const { FeatsService } = await import('../services/FeatsService.js');
+      recoveryFeature = FeatsService.getImprovedRecoveryFeature(actor, affliction);
+      if (recoveryFeature) {
+        const frChange = FeatsService.getFastRecoveryStageChange(degree, affliction.isVirulent);
+        if (frChange !== null) fastRecoveryStages = Math.abs(frChange);
       }
     }
   }
@@ -342,6 +469,7 @@ export async function injectConfirmationButton(message, root) {
   button.dataset.rollMessageId = message.id;
   button.dataset.dc = dc;
   button.dataset.saveType = saveType;
+  if (actorId) button.dataset.actorId = actorId;
   button.style.cssText = `
     width: 100%;
     padding: 10px;
@@ -368,13 +496,16 @@ export async function injectConfirmationButton(message, root) {
   const infoHtml = blowgunPoisonerActive
     ? ` <i class="fas fa-info-circle" style="margin-left:5px;font-size:12px;opacity:0.9;pointer-events:all;" data-tooltip="${game.i18n.format('PF2E_AFFLICTIONER.FEATS.BLOWGUN_POISONER_DEGRADED_TOOLTIP', { to: degreeLabels[effectiveDegree] })}"></i>`
     : '';
+  const incapacitationInfoHtml = degreeResult.incapacitationApplied
+    ? ` <i class="fas fa-arrow-up" style="margin-left:5px;font-size:12px;opacity:0.9;pointer-events:all;color:#ffd166;" data-tooltip="${game.i18n.format('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INCAPACITATION_UPGRADED', { from: degreeLabels[degreeResult.rawDegree], to: degreeLabels[degreeResult.degree] })}"></i>`
+    : '';
   const frInfoHtml = fastRecoveryStages > 0
-    ? ` <i class="fas fa-bolt" style="margin-left:5px;font-size:12px;opacity:0.9;pointer-events:all;color:#90ee90;" data-tooltip="${game.i18n.format('PF2E_AFFLICTIONER.FEATS.FAST_RECOVERY_BUTTON_TOOLTIP', { stages: fastRecoveryStages })}"></i>`
+    ? ` <i class="fas fa-bolt" style="margin-left:5px;font-size:12px;opacity:0.9;pointer-events:all;color:#90ee90;" data-tooltip="${game.i18n.format('PF2E_AFFLICTIONER.FEATS.FAST_RECOVERY_BUTTON_TOOLTIP', { feature: recoveryFeature?.name, stages: fastRecoveryStages })}"></i>`
     : '';
   const ppInfoHtml = perniciousPoisonActive
     ? ` <i class="fas fa-skull-crossbones" style="margin-left:5px;font-size:12px;opacity:0.9;pointer-events:all;color:#b19cd9;" data-tooltip="${game.i18n.localize('PF2E_AFFLICTIONER.FEATS.PERNICIOUS_POISON_BUTTON_TOOLTIP')}"></i>`
     : '';
-  button.innerHTML = `<i class="fas fa-check"></i> ${game.i18n.localize('PF2E_AFFLICTIONER.BUTTONS.APPLY_CONSEQUENCES')}${infoHtml}${frInfoHtml}${ppInfoHtml}`;
+  button.innerHTML = `<i class="fas fa-check"></i> ${game.i18n.localize('PF2E_AFFLICTIONER.BUTTONS.APPLY_CONSEQUENCES')}${infoHtml}${incapacitationInfoHtml}${frInfoHtml}${ppInfoHtml}`;
 
   button.addEventListener('mouseenter', () => {
     button.style.transform = 'translateY(-1px)';
@@ -402,13 +533,21 @@ export async function injectConfirmationButton(message, root) {
       btn.dataset.afflictionId,
       btn.dataset.rollMessageId,
       parseInt(btn.dataset.dc),
-      btn.dataset.saveType
+      btn.dataset.saveType,
+      btn.dataset.actorId
     );
 
     btn.disabled = true;
     btn.textContent = game.i18n.localize('PF2E_AFFLICTIONER.BUTTONS.APPLIED');
     btn.style.opacity = '0.5';
   });
+
+  if (degreeResult.incapacitationApplied) {
+    const note = document.createElement('p');
+    note.style.cssText = 'margin: 4px 0 8px 0; padding: 6px 8px; font-size: 0.85em; color: #ffd166; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,209,102,0.45); border-radius: 4px;';
+    note.innerHTML = `<i class="fas fa-arrow-up"></i> ${game.i18n.format('PF2E_AFFLICTIONER.SAVE_CONFIRMATION.INCAPACITATION_UPGRADED', { from: degreeLabels[degreeResult.rawDegree], to: degreeLabels[degreeResult.degree] })}`;
+    buttonContainer.appendChild(note);
+  }
 
   buttonContainer.appendChild(button);
   messageContent.appendChild(buttonContainer);

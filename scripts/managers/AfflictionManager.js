@@ -7,11 +7,55 @@ import { TreatmentService } from '../services/TreatmentService.js';
 import { CounteractService } from '../services/CounteractService.js';
 import { AfflictionParser } from '../services/AfflictionParser.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
-import { shouldSkipAffliction } from '../utils.js';
+import { shouldSkipAffliction, shouldSkipPromptAffliction } from '../utils.js';
+import { AfflictionItemResolver } from '../services/AfflictionItemResolver.js';
+import * as ImmunityBypassRuleStore from '../stores/ImmunityBypassRuleStore.js';
+import { AddictionService } from '../services/AddictionService.js';
+import { FeatModifierService } from '../services/FeatModifierService.js';
+import { FeatsService } from '../services/FeatsService.js';
 export class AfflictionManager extends foundry.applications.api.HandlebarsApplicationMixin(
   foundry.applications.api.ApplicationV2
 ) {
   static currentInstance = null;
+
+  static _getTargetToken(options = {}) {
+    return options.filterTokenId
+      ? canvas.tokens.get(options.filterTokenId)
+      : canvas.tokens.controlled[0] || null;
+  }
+
+  static _getTargetActor(options = {}) {
+    if (options.filterActorId) return game.actors.get(options.filterActorId) || null;
+    return this._getTargetToken(options)?.actor || null;
+  }
+
+  static _getStageNumber(affliction) {
+    if (affliction?.currentStage === null || affliction?.currentStage === undefined || affliction?.currentStage === '') {
+      return null;
+    }
+    const stageNumber = Number(affliction?.currentStage);
+    return Number.isInteger(stageNumber) ? stageNumber : null;
+  }
+
+  static _getStageCount(affliction) {
+    return Array.isArray(affliction?.stages) ? affliction.stages.length : 0;
+  }
+
+  static _getCurrentStageData(affliction) {
+    const stageNumber = this._getStageNumber(affliction);
+    if (stageNumber === 0 && affliction?.hasPrimaMateria) return affliction.stageZero;
+    if (stageNumber === null || stageNumber < 1 || !Array.isArray(affliction?.stages)) return undefined;
+    return affliction.stages[stageNumber - 1];
+  }
+
+  static canOpenLimitedCoatingView(options = {}) {
+    if (game.user.isGM) return true;
+    if (!game.settings.get('pf2e-afflictioner', 'allowPlayerWeaponCoatingAccess')) return false;
+
+    const token = this._getTargetToken(options);
+    const actor = this._getTargetActor(options);
+    return !!(token?.actor?.isOwner || actor?.isOwner);
+  }
 
   static DEFAULT_OPTIONS = {
     id: 'pf2e-afflictioner-manager',
@@ -28,6 +72,8 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     },
     actions: {
       addAffliction: AfflictionManager.addAffliction,
+      addAddiction: AfflictionManager.addAddiction,
+      takeDrug: AfflictionManager.takeDrug,
       removeAffliction: AfflictionManager.removeAffliction,
       clearAllAfflictions: AfflictionManager.clearAllAfflictions,
       editAffliction: AfflictionManager.editAffliction,
@@ -37,9 +83,19 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       rollDamage: AfflictionManager.rollDamage,
       treatAffliction: AfflictionManager.treatAffliction,
       counteractAffliction: AfflictionManager.counteractAffliction,
+      specialSave: AfflictionManager.specialSave,
       removeCoating: AfflictionManager.removeCoating,
       addCoating: AfflictionManager.addCoating,
-      openPoisonItem: AfflictionManager.openPoisonItem
+      removeInjection: AfflictionManager.removeInjection,
+      addInjection: AfflictionManager.addInjection,
+      installInjectionReservoir: AfflictionManager.installInjectionReservoir,
+      removeInjectionReservoir: AfflictionManager.removeInjectionReservoir,
+      openPoisonItem: AfflictionManager.openPoisonItem,
+      saveSourceImmunityBypassRule: AfflictionManager.saveSourceImmunityBypassRule,
+      openSourceRuleAffliction: AfflictionManager.openSourceRuleAffliction,
+      removeSourceRuleAffliction: AfflictionManager.removeSourceRuleAffliction,
+      addSourceRuleTrait: AfflictionManager.addSourceRuleTrait,
+      removeSourceRuleTrait: AfflictionManager.removeSourceRuleTrait
     }
   };
 
@@ -52,14 +108,17 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   constructor(options = {}) {
     super(options);
 
-    if (!game.user.isGM) {
+    this.filterTokenId = options.filterTokenId || null;
+    this.filterActorId = options.filterActorId || null;
+    this.playerCoatingOnly = !game.user.isGM;
+
+    if (!AfflictionManager.canOpenLimitedCoatingView(options)) {
       ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.GM_ONLY_MANAGER'));
       this.close();
       return;
     }
 
-    this.filterTokenId = options.filterTokenId || null;
-    this._activeTab = 'afflictions';
+    this._activeTab = this.playerCoatingOnly ? 'coatings' : 'afflictions';
     AfflictionManager.currentInstance = this;
     this._setupAutoRefresh();
   }
@@ -74,6 +133,10 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     });
 
     this._worldTimeHook = Hooks.on('updateWorldTime', (_worldTime, _delta) => {
+      this.render({ force: true });
+    });
+
+    this._actorUpdateHook = Hooks.on('updateActor', () => {
       this.render({ force: true });
     });
   }
@@ -101,6 +164,16 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     });
 
     applyTab(this._activeTab);
+
+    element.querySelectorAll('.source-rule-trait-input').forEach(input => {
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        const panel = input.closest('.source-immunity-bypass-rule');
+        this.constructor._appendTraitTag(panel, input.value);
+        input.value = '';
+      });
+    });
 
     if (this._dropHandlersInitialized) return;
     this._dropHandlersInitialized = true;
@@ -152,6 +225,12 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return;
     }
 
+    const sourceRulePanel = event.target.closest('.source-immunity-bypass-rule');
+    if (sourceRulePanel) {
+      await this._addDroppedAfflictionKeyToSourceRule(data, sourceRulePanel);
+      return;
+    }
+
     const tokenSection = event.target.closest('.token-section');
     let targetTokenId = null;
 
@@ -171,6 +250,22 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       await this._applyDraggedItem(data.uuid, targetTokenId);
       return;
     }
+  }
+
+  async _addDroppedAfflictionKeyToSourceRule(data, panel) {
+    if (!game.user.isGM || data.type !== 'Item' || !data.uuid) return;
+
+    const item = await fromUuid(data.uuid);
+    if (!item || !AfflictionParser.getAfflictionType(item)) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.ITEM_MUST_HAVE_TRAIT_FULL'));
+      return;
+    }
+
+    this.constructor._appendAfflictionKeyTag(panel, {
+      key: item.uuid,
+      name: item.name,
+      uuid: item.uuid,
+    });
   }
 
   async _applyDraggedAffliction(afflictionData, _itemUuid, targetTokenId = null) {
@@ -217,14 +312,13 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return;
     }
 
-    const traits = item.system?.traits?.value || [];
-    if (!traits.includes('poison') && !traits.includes('disease')) {
-      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.ITEM_MUST_HAVE_TRAIT'));
+    if (!AfflictionItemResolver.hasDirectOrReferencedAfflictionText(item)) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.ITEM_MUST_HAVE_TRAIT_FULL'));
       return;
     }
 
-    const afflictionData = AfflictionParser.parseFromItem(item);
-    if (shouldSkipAffliction(afflictionData)) {
+    const afflictionData = await AfflictionItemResolver.resolveFromItem(item);
+    if (shouldSkipPromptAffliction(afflictionData)) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_SKIPPED'));
       return;
     }
@@ -233,6 +327,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.COULD_NOT_PARSE'));
       return;
     }
+    afflictionData.originActorUuid = item.parent?.uuid || null;
+    afflictionData.originActorId = item.parent?.id || null;
+    AfflictionService.applyOriginActorMetadata(afflictionData, item.parent);
 
     await this._applyDraggedAffliction(afflictionData, itemUuid);
   }
@@ -247,6 +344,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     if (this._worldTimeHook) {
       Hooks.off('updateWorldTime', this._worldTimeHook);
     }
+    if (this._actorUpdateHook) {
+      Hooks.off('updateActor', this._actorUpdateHook);
+    }
 
     this._dropHandlersInitialized = false;
 
@@ -254,12 +354,64 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     return super.close(options);
   }
 
+  static _isVirulentStrikeAvailable() {
+    const actors = game.actors?.contents ?? [];
+    return actors.some(actor => FeatsService.hasFeat(actor, 'virulent-strike'));
+  }
+
+  _enrichAfflictions(afflictions, actor = null) {
+    const virulentStrikeAvailable = this.constructor._isVirulentStrikeAvailable();
+    return Object.values(afflictions).map(aff => {
+      const specialSaveOptions = FeatModifierService.getSpecialSaveOptions(actor, aff, { virulentStrikeAvailable });
+      const stageNumber = this.constructor._getStageNumber(aff);
+      const stageCount = this.constructor._getStageCount(aff);
+      const currentStage = this.constructor._getCurrentStageData(aff);
+      const hasDamage = !!(currentStage?.damage?.length > 0);
+      const stageDisplay = stageNumber === -1
+        ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.INITIAL_SAVE')
+        : aff.inOnset
+          ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.ONSET')
+          : stageNumber === null
+            ? 'Stage information unavailable'
+            : stageNumber === 0 && aff.hasPrimaMateria
+              ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE_ZERO')
+              : `${game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE')} ${stageNumber}`;
+      const minRegressStage = aff.hasPrimaMateria ? 0 : 1;
+
+      return {
+        ...aff,
+        canTakeDrug: aff.isAddiction && AddictionService.isEnabled(),
+        canRollSave: !aff.isAddiction || AddictionService.isEnabled(),
+        addictionMaximum: aff.isAddiction ? game.i18n.format('PF2E_AFFLICTIONER.ADDICTION.MAXIMUM', { stage: aff.addictionMaximumStage || 0 }) : '',
+        addictionSuppression: aff.isAddiction && aff.suppressedUntil > game.time.worldTime
+          ? game.i18n.format('PF2E_AFFLICTIONER.ADDICTION.SUPPRESSED', { duration: AfflictionParser.formatDuration(aff.suppressedUntil - game.time.worldTime) }) : '',
+        stageDisplay,
+        nextSaveDisplay: this.formatNextSave(aff),
+        treatmentDisplay: this.formatTreatment(aff),
+        hasWarning: currentStage?.requiresManualHandling || false,
+        hasDamage: hasDamage,
+        stageTooltip: this.formatStageTooltip(aff),
+        isVirulent: aff.isVirulent || false,
+        hasPrimaMateria: aff.hasPrimaMateria || false,
+        hasMultipleExposure: aff.multipleExposure?.enabled || false,
+        multipleExposureIncrease: aff.multipleExposure?.stageIncrease || 0,
+        canProgressStage: (!aff.isAddiction || AddictionService.isEnabled()) && stageNumber !== null && stageNumber < stageCount,
+        canRegressStage: (!aff.isAddiction || AddictionService.isEnabled()) && stageNumber !== null && stageNumber > minRegressStage,
+        hasSpecialSaves: specialSaveOptions.length > 0
+      };
+    });
+  }
+
   async _prepareContext(_options) {
     const tokensWithAfflictions = [];
+    const seenActorIds = new Set();
+    const canManageAfflictions = !this.playerCoatingOnly;
 
-    const tokensToCheck = this.filterTokenId
+    const tokensToCheck = canManageAfflictions
+      ? (this.filterTokenId
       ? [canvas.tokens.get(this.filterTokenId)].filter(t => t)
-      : canvas.tokens.placeables;
+      : canvas.tokens.placeables)
+      : [];
 
     const combat = game.combat;
 
@@ -267,13 +419,14 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       const afflictions = AfflictionStore.getAfflictions(token);
 
       for (const [id, affliction] of Object.entries(afflictions)) {
+        if (affliction.isAddiction && !AddictionService.isEnabled()) continue;
         if (!combat && !affliction.inOnset) {
           const needsMigration = !affliction.nextSaveTimestamp || affliction.nextSaveTimestamp > 1000000000000;
 
           if (needsMigration) {
-            const currentStage = affliction.stages?.[affliction.currentStage - 1];
+            const currentStage = this.constructor._getCurrentStageData(affliction);
             if (currentStage?.duration) {
-              const durationSeconds = AfflictionParser.durationToSeconds(currentStage.duration);
+              const durationSeconds = AfflictionParser.durationToSeconds(AfflictionParser.getStageDuration(affliction, currentStage));
               const nextSaveTimestamp = game.time.worldTime + durationSeconds;
 
               await AfflictionStore.updateAffliction(token, id, {
@@ -286,40 +439,37 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
 
       const updatedAfflictions = AfflictionStore.getAfflictions(token);
       if (Object.keys(updatedAfflictions).length > 0) {
+        const actorId = (token.document.actorLink && token.actor) ? token.actor.id : null;
+        if (actorId) seenActorIds.add(actorId);
         tokensWithAfflictions.push({
           token: token,
           tokenId: token.id,
+          actorId,
           name: token.name,
           img: token.document.texture.src,
-          afflictions: Object.values(updatedAfflictions).map(aff => {
-            const stageIndex = aff.currentStage - 1;
-            const currentStage = aff.currentStage === 0 && aff.hasPrimaMateria
-              ? aff.stageZero
-              : (stageIndex >= 0 && aff.stages) ? aff.stages[stageIndex] : undefined;
-            const hasDamage = currentStage && currentStage.damage && currentStage.damage.length > 0;
+          afflictions: this._enrichAfflictions(updatedAfflictions, token.actor)
+        });
+      }
+    }
 
-            return {
-              ...aff,
-              stageDisplay: aff.currentStage === -1
-                ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.INITIAL_SAVE')
-                : aff.inOnset
-                  ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.ONSET')
-                  : aff.currentStage === 0 && aff.hasPrimaMateria
-                    ? game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE_ZERO')
-                    : `${game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.STAGE')} ${aff.currentStage}`,
-              nextSaveDisplay: this.formatNextSave(aff),
-              treatmentDisplay: this.formatTreatment(aff),
-              hasWarning: currentStage?.requiresManualHandling || false,
-              hasDamage: hasDamage,
-              stageTooltip: this.formatStageTooltip(aff),
-              isVirulent: aff.isVirulent || false,
-              hasPrimaMateria: aff.hasPrimaMateria || false,
-              hasMultipleExposure: aff.multipleExposure?.enabled || false,
-              multipleExposureIncrease: aff.multipleExposure?.stageIncrease || 0,
-              canProgressStage: aff.currentStage < (aff.stages?.length ?? 0),
-              canRegressStage: aff.hasPrimaMateria ? aff.currentStage > 0 : aff.currentStage > 1
-            };
-          })
+    // Off-scene linked actors with afflictions (not already shown via a canvas token)
+    if (canManageAfflictions && !this.filterTokenId) {
+      const actorsToCheck = this.filterActorId
+        ? [game.actors.get(this.filterActorId)].filter(a => a)
+        : game.actors.contents;
+
+      for (const actor of actorsToCheck) {
+        if (seenActorIds.has(actor.id)) continue;
+        const afflictions = AfflictionStore.getAfflictionsForActor(actor);
+        if (Object.keys(afflictions).length === 0) continue;
+
+        tokensWithAfflictions.push({
+          token: null,
+          tokenId: null,
+          actorId: actor.id,
+          name: actor.name,
+          img: actor.img,
+          afflictions: this._enrichAfflictions(afflictions, actor)
         });
       }
     }
@@ -332,23 +482,39 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
 
     if (controlledToken?.actor) {
       const actor = controlledToken.actor;
-      const weapons = (actor.itemTypes?.weapon || []).filter(w => {
-        const dt = w.system?.damage?.damageType;
-        return dt === 'piercing' || dt === 'slashing';
+      const storageTarget = controlledToken.document?.actorLink ? actor : controlledToken;
+      const weapons = WeaponCoatingService._getCoatableWeaponItems(actor).filter(w => {
+        const dt = WeaponCoatingService._getWeaponDamageType(w);
+        return dt === 'piercing' || dt === 'slashing' || WeaponCoatingService._isInjectionWeapon(w);
       });
       if (weapons.length) {
-        const entry = { actorId: actor.id, actorName: actor.name, weapons: [] };
+        const actorUuid = WeaponCoatingService._getActorReference(actor);
+        const entry = { actorId: actor.id, actorUuid, tokenId: controlledToken.id, actorName: controlledToken.name || actor.name, weapons: [] };
+        const hasFreeReservoir = !!actor.isOwner && WeaponCoatingService._getAvailableInjectionReservoirCount(actor) > 0;
         for (const weapon of weapons) {
-          const coating = WeaponCoatingStore.getCoating(actor, weapon.id);
+          const coating = WeaponCoatingStore.getCoating(storageTarget, weapon.id);
+          const injection = WeaponCoatingStore.getInjection(storageTarget, weapon.id);
           entry.weapons.push({
             actorId: actor.id,
+            actorUuid,
+            tokenId: controlledToken.id,
             weaponId: weapon.id,
             weaponName: weapon.name,
-            damageType: weapon.system?.damage?.damageType || 'unknown',
+            damageType: WeaponCoatingService._getWeaponDamageType(weapon),
+            canCoat: ['piercing', 'slashing'].includes(WeaponCoatingService._getWeaponDamageType(weapon)),
+            hasInjectionTrait: WeaponCoatingService._isInjectionWeapon(weapon),
+            hasInjectionReservoir: WeaponCoatingService._hasInjectionReservoir(weapon),
+            canInstallInjectionReservoir: hasFreeReservoir && WeaponCoatingService._canFitInjectionReservoir(weapon),
             isCoated: !!coating,
             poisonName: coating?.poisonName || null,
             poisonItemUuid: coating?.poisonItemUuid || null,
-            coatingTooltip: coating ? this.constructor._formatCoatingTooltip(coating.afflictionData) : null
+            componentPoisonLinks: coating ? this.constructor._getCoatingComponentLinks(coating) : [],
+            coatingTooltip: coating ? this.constructor._formatCoatingTooltip(coating.afflictionData) : null,
+            canAddDoublePoison: WeaponCoatingService._canAddSecondPoison(actor, coating),
+            isInjectionLoaded: !!injection,
+            injectionName: injection?.poisonName || null,
+            injectionItemUuid: injection?.poisonItemUuid || null,
+            injectionTooltip: injection ? this.constructor._formatCoatingTooltip(injection.afflictionData) : null,
           });
         }
         actorsWithWeapons.push(entry);
@@ -367,9 +533,28 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       }
     }
 
-    const hasAnyCoating = actorsWithWeapons.some(a => a.weapons.some(w => w.isCoated));
+    const hasAnyCoating = actorsWithWeapons.some(a => a.weapons.some(w => w.isCoated || w.isInjectionLoaded));
+    const sourceRuleActor = this.filterActorId
+      ? game.actors.get(this.filterActorId) || null
+      : controlledToken?.actor || null;
+    const sourceImmunityBypassRule = sourceRuleActor
+      ? ImmunityBypassRuleStore.getRule(sourceRuleActor)
+      : null;
+    if (sourceImmunityBypassRule) {
+      sourceImmunityBypassRule.traitTags = sourceImmunityBypassRule.traits.map(trait => ({
+        value: trait,
+        label: this.constructor._formatTraitLabel(trait)
+      })).filter(tag => this.constructor._isKnownBypassTrait(tag.value));
+      sourceImmunityBypassRule.afflictionKeyTags = await this.constructor._resolveAfflictionKeyTags(sourceImmunityBypassRule.afflictionKeys);
+    }
 
     return {
+      playerCoatingOnly: this.playerCoatingOnly,
+      canManageAfflictions,
+      addictionRulesEnabled: canManageAfflictions && AddictionService.isEnabled(),
+      sourceRuleActor: sourceRuleActor ? { id: sourceRuleActor.id, name: sourceRuleActor.name } : null,
+      sourceImmunityBypassRule,
+      sourceRuleTraitOptions: this.constructor._getTraitOptions(),
       tokens: tokensWithAfflictions,
       hasAfflictions: tokensWithAfflictions.length > 0,
       actorsWithWeapons,
@@ -387,9 +572,7 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return game.i18n.format('PF2E_AFFLICTIONER.MANAGER.ONSET_PREFIX', { duration: AfflictionParser.formatDuration(affliction.onsetRemaining) });
     }
 
-    const stage = affliction.currentStage === 0 && affliction.hasPrimaMateria
-      ? affliction.stageZero
-      : affliction.stages?.[affliction.currentStage - 1];
+    const stage = this.constructor._getCurrentStageData(affliction);
     const durationUnit = stage?.duration?.unit?.toLowerCase();
 
     if (combat && affliction.nextSaveRound) {
@@ -415,7 +598,7 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       }
     }
 
-    if (!combat) {
+    if (!combat || affliction.isAddiction) {
       if (affliction.nextSaveTimestamp) {
         const remainingSeconds = Math.max(0, affliction.nextSaveTimestamp - game.time.worldTime);
 
@@ -425,7 +608,7 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       }
 
       if (stage?.duration) {
-        const durationSeconds = this.constructor.durationToSeconds(stage.duration);
+        const durationSeconds = AfflictionParser.durationToSeconds(AfflictionParser.getStageDuration(affliction, stage));
         const hours = Math.floor(durationSeconds / 3600);
         const minutes = Math.ceil((durationSeconds % 3600) / 60);
 
@@ -462,11 +645,29 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     if (aff.maxDuration) lines.push(i.format('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_MAX_DURATION', { value: aff.maxDuration.value, unit: aff.maxDuration.unit }));
     if (aff.stages?.length) {
       for (const stage of aff.stages) {
+        if (aff.doublePoison && stage.componentEffects?.length) {
+          lines.push(i.format('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_DOUBLE_STAGE', { number: stage.number }));
+          for (const component of stage.componentEffects) {
+            const effects = this.cleanTooltipText(component.effects) || i.localize('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_NO_EFFECTS');
+            lines.push(i.format('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_DOUBLE_COMPONENT', { poisonName: component.poisonName, effects }));
+          }
+          continue;
+        }
         const effects = this.cleanTooltipText(stage.effects) || i.localize('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_NO_EFFECTS');
         lines.push(i.format('PF2E_AFFLICTIONER.WEAPON_COATING.TOOLTIP_STAGE', { number: stage.number, effects }));
       }
     }
     return lines.join('<br>');
+  }
+
+  static _getCoatingComponentLinks(coating) {
+    if (!coating?.afflictionData?.doublePoison) return [];
+    return (coating.afflictionData.componentPoisons || [])
+      .map(component => ({
+        name: component.name,
+        uuid: component.sourceItemUuid,
+      }))
+      .filter(component => component.uuid);
   }
 
   static cleanTooltipText(text) {
@@ -481,7 +682,9 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   }
 
   formatStageTooltip(affliction) {
-    if (affliction.currentStage === -1) {
+    const stageNumber = this.constructor._getStageNumber(affliction);
+
+    if (stageNumber === -1) {
       return `Awaiting initial Fortitude save (DC ${affliction.dc}) to determine if afflicted`;
     }
 
@@ -492,19 +695,19 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return 'Onset period - No effects yet';
     }
 
-    if (affliction.currentStage === 0) {
+    if (stageNumber === 0) {
       if (affliction.hasPrimaMateria) {
         return 'Stage 0 (Prima Materia) — Afflicted but no active effects';
       }
       return 'Not yet afflicted';
     }
 
-    const stage = affliction.stages[affliction.currentStage - 1];
+    const stage = this.constructor._getCurrentStageData(affliction);
     if (!stage) {
       return 'Stage information unavailable';
     }
 
-    let tooltip = `Stage ${affliction.currentStage}:\n`;
+    let tooltip = `Stage ${stageNumber}:\n`;
 
     if (stage.effects) {
       const cleanEffects = this.constructor.cleanTooltipText(stage.effects);
@@ -550,6 +753,8 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   }
 
   static async addAffliction(_event, _button) {
+    if (this.playerCoatingOnly) return;
+
     const token = canvas.tokens.controlled[0] ||
       (this.filterTokenId ? canvas.tokens.get(this.filterTokenId) : null);
 
@@ -562,50 +767,124 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     new AddAfflictionDialog(token).render(true);
   }
 
-  static async removeAffliction(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+  static async addAddiction() {
+    if (this.playerCoatingOnly || !game.user.isGM || !AddictionService.isEnabled()) return;
+    const actor = AfflictionManager._getTargetActor(this);
+    const token = this.filterActorId ? AfflictionStore.findTokenForActor(actor) : AfflictionManager._getTargetToken(this);
+    if (!actor) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.SELECT_TOKEN_FIRST'));
+      return;
+    }
+    const { AddAfflictionDialog } = await import('./AddAfflictionDialog.js');
+    new AddAfflictionDialog(token, { actor, addictionMode: true }).render(true);
+  }
 
-    if (!token) {
+  static async takeDrug(_event, button) {
+    if (this.playerCoatingOnly || !game.user.isGM || !AddictionService.isEnabled()) return;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+    const affliction = AddictionService.get(token, actor, button.dataset.afflictionId);
+    if (!affliction?.isAddiction) return;
+    await AfflictionService.promptInitialSave(token, affliction, actor);
+    this.render({ force: true });
+  }
+
+  /**
+   * Resolve a token and/or actor from a button's dataset.
+   * Returns { token, actor } where token may be null for off-scene actors.
+   */
+  static _resolveTarget(button) {
+    const tokenId = button.dataset.tokenId;
+    const actorId = button.dataset.actorId;
+    let token = tokenId ? canvas.tokens.get(tokenId) : null;
+    const actor = actorId ? game.actors.get(actorId) : token?.actor;
+    if (!token && actor) token = AfflictionStore.findTokenForActor(actor);
+    return { token, actor };
+  }
+
+  static async _resolveCoatingActor(button) {
+    const tokenId = button.dataset.tokenId;
+    const token = tokenId ? globalThis.canvas?.tokens?.get?.(tokenId) : null;
+    if (token?.actor) return token.actor;
+
+    const actorUuid = button.dataset.actorUuid;
+    if (actorUuid && typeof fromUuid === 'function') {
+      try {
+        const actor = await fromUuid(actorUuid);
+        if (actor) return actor;
+      } catch {
+        // Fall back to world actor lookup below.
+      }
+    }
+
+    const actorId = button.dataset.actorId;
+    return actorId ? game.actors.get(actorId) : null;
+  }
+
+  static async _resolveCoatingTarget(button) {
+    const tokenId = button.dataset.tokenId;
+    const token = tokenId ? globalThis.canvas?.tokens?.get?.(tokenId) : null;
+    if (token?.document?.actorLink === false) return token;
+    if (token?.actor) return token.actor;
+
+    return this._resolveCoatingActor(button);
+  }
+
+  static async removeAffliction(_event, button) {
+    if (this.playerCoatingOnly) return;
+
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    if (!token && !actor) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
       return;
     }
 
-    const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
 
-    const oldStageData = affliction?.currentStage > 0
-      ? affliction.stages[affliction.currentStage - 1]
-      : null;
+    const oldStageData = AfflictionManager._getCurrentStageData(affliction) ?? null;
 
-    await AfflictionStore.removeAffliction(token, afflictionId);
+    if (affliction?.isAddiction) {
+      await AddictionService.remove(token, actor, affliction);
+    } else if (token) {
+      await AfflictionStore.removeAffliction(token, afflictionId);
+    } else {
+      await AfflictionStore.removeAfflictionForActor(actor, afflictionId);
+    }
 
-    if (affliction) {
+    if (affliction && token) {
       await AfflictionService.removeStageEffects(token, affliction, oldStageData, null);
     }
 
     await new Promise(resolve => setTimeout(resolve, 100));
 
-    const remainingAfflictions = AfflictionStore.getAfflictions(token);
-    if (Object.keys(remainingAfflictions).length === 0) {
-      const { VisualService } = await import('../services/VisualService.js');
-      await VisualService.removeAfflictionIndicator(token);
+    if (token) {
+      const remainingAfflictions = AfflictionStore.getAfflictions(token);
+      if (Object.keys(remainingAfflictions).length === 0) {
+        const { VisualService } = await import('../services/VisualService.js');
+        await VisualService.removeAfflictionIndicator(token);
+      }
     }
 
     this.render({ force: true });
   }
 
   static async editAffliction(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    if (this.playerCoatingOnly) return;
 
-    if (!token) {
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    if (!token && !actor) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
       return;
     }
 
-    const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : AfflictionStore.getAfflictionForActor(actor, afflictionId);
     if (!affliction) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
       return;
@@ -621,6 +900,8 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   }
 
   static async clearAllAfflictions(_event, _button) {
+    if (this.playerCoatingOnly) return;
+
     const confirmed = await foundry.applications.api.DialogV2.confirm({
       title: game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.CLEAR_ALL_CONFIRM_TITLE'),
       content: `<p>${game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.CLEAR_ALL_CONFIRM_CONTENT')}</p>`,
@@ -631,12 +912,13 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
 
     if (!confirmed) return;
 
+    let clearedCount = 0;
+    const clearedNames = [];
+
+    // Clear on-scene tokens
     const tokensToCheck = this.filterTokenId
       ? [canvas.tokens.get(this.filterTokenId)].filter(t => t)
       : canvas.tokens.placeables;
-
-    let clearedCount = 0;
-    const clearedTokens = [];
 
     for (const token of tokensToCheck) {
       const afflictions = AfflictionStore.getAfflictions(token);
@@ -646,9 +928,7 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
 
       for (const afflictionId of afflictionIds) {
         const affliction = afflictions[afflictionId];
-        const oldStageData = affliction?.currentStage > 0
-          ? affliction.stages[affliction.currentStage - 1]
-          : null;
+        const oldStageData = AfflictionManager._getCurrentStageData(affliction) ?? null;
 
         await AfflictionStore.removeAffliction(token, afflictionId);
         await AfflictionService.removeStageEffects(token, affliction, oldStageData, null);
@@ -657,14 +937,34 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
 
       const { VisualService } = await import('../services/VisualService.js');
       await VisualService.removeAfflictionIndicator(token);
+      clearedNames.push(token.name);
+    }
 
-      clearedTokens.push(token.name);
+    // Clear off-scene actor afflictions
+    if (!this.filterTokenId) {
+      const seenActorIds = new Set(tokensToCheck
+        .filter(t => t.document.actorLink && t.actor)
+        .map(t => t.actor.id));
+
+      for (const actor of game.actors) {
+        if (seenActorIds.has(actor.id)) continue;
+        const afflictions = AfflictionStore.getAfflictionsForActor(actor);
+        const afflictionIds = Object.keys(afflictions);
+        if (afflictionIds.length === 0) continue;
+
+        for (const afflictionId of afflictionIds) {
+          if (afflictions[afflictionId].isAddiction) await AddictionService.remove(null, actor, afflictions[afflictionId]);
+          else await AfflictionStore.removeAfflictionForActor(actor, afflictionId);
+          clearedCount++;
+        }
+        clearedNames.push(actor.name);
+      }
     }
 
     if (clearedCount > 0) {
       ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.CLEARED_ALL', {
         count: clearedCount,
-        tokens: clearedTokens.join(', ')
+        tokens: clearedNames.join(', ')
       }));
     } else {
       ui.notifications.info(game.i18n.localize('PF2E_AFFLICTIONER.MANAGER.NO_AFFLICTIONS_TO_CLEAR'));
@@ -674,76 +974,149 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   }
 
   static async progressStage(_event, button) {
+    if (this.playerCoatingOnly) return;
+
     const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+    const entityName = token?.name || actor?.name || 'Unknown';
 
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
 
-      if (affliction.currentStage >= affliction.stages.length) {
-        ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.MAX_STAGE', {
-          tokenName: token.name,
-          afflictionName: affliction.name
-        }));
-        return;
-      }
-
-      await AfflictionService.handleStageSave(token, affliction, 10, 15, true);
-      this.render({ force: true });
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
     }
+
+    const stageNumber = AfflictionManager._getStageNumber(affliction);
+    const stageCount = AfflictionManager._getStageCount(affliction);
+    if (stageNumber === null || stageCount === 0) {
+      ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.NO_STAGES_DEFINED', { name: affliction.name }));
+      return;
+    }
+
+    if (stageNumber >= stageCount) {
+      ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.MAX_STAGE', {
+        tokenName: entityName,
+        afflictionName: affliction.name
+      }));
+      return;
+    }
+
+    await AfflictionService.adjustStageManually(token, affliction, 1, actor);
+    this.render({ force: true });
   }
 
   static async regressStage(_event, button) {
+    if (this.playerCoatingOnly) return;
+
     const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+    const entityName = token?.name || actor?.name || 'Unknown';
 
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
 
-      const minRegress = affliction.hasPrimaMateria ? 0 : 1;
-      if (affliction.currentStage <= minRegress) {
-        ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.AT_STAGE_ONE', { tokenName: token.name, afflictionName: affliction.name }));
-        return;
-      }
-
-      await AfflictionService.handleStageSave(token, affliction, 15, 10, true);
-      this.render({ force: true });
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
     }
+
+    const stageNumber = AfflictionManager._getStageNumber(affliction);
+    const minRegressStage = affliction.hasPrimaMateria ? 0 : 1;
+    if (stageNumber === null || stageNumber <= minRegressStage) {
+      ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.AT_STAGE_ONE', { tokenName: entityName, afflictionName: affliction.name }));
+      return;
+    }
+
+    await AfflictionService.adjustStageManually(token, affliction, -1, actor);
+    this.render({ force: true });
   }
 
   static async rollSave(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    if (this.playerCoatingOnly) return;
 
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
-      await AfflictionService.promptSave(token, affliction);
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
+
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
     }
+
+    await AfflictionService.promptSave(token, affliction, actor);
+  }
+
+  /** Feat-granted saves and stage reductions (Coral Detoxification, Virulent Strike, Purge System...). */
+  static async specialSave(_event, button) {
+    if (this.playerCoatingOnly) return;
+
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
+    }
+
+    const options = FeatModifierService.getSpecialSaveOptions(token?.actor || actor, affliction, {
+      virulentStrikeAvailable: AfflictionManager._isVirulentStrikeAvailable(),
+    });
+    if (options.length === 0) return;
+
+    const kind = await foundry.applications.api.DialogV2.wait({
+      window: { title: game.i18n.localize('PF2E_AFFLICTIONER.FEATS.SPECIAL_SAVE_TITLE') },
+      content: `<p>${game.i18n.format('PF2E_AFFLICTIONER.FEATS.SPECIAL_SAVE_PROMPT', { afflictionName: affliction.name })}</p>`,
+      buttons: options.map(option => ({ action: option.kind, label: option.label })),
+      rejectClose: false,
+    }).catch(() => null);
+    if (!kind || !options.some(option => option.kind === kind)) return;
+
+    await AfflictionService.startSpecialSave(token, affliction, kind, token?.actor || actor);
   }
 
   static async rollDamage(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    if (this.playerCoatingOnly) return;
 
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
-      await AfflictionService.promptDamage(token, affliction);
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
+
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
     }
+
+    await AfflictionService.promptDamage(token, affliction, actor);
   }
 
   static async treatAffliction(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
+    if (this.playerCoatingOnly) return;
 
-    if (token) {
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
-      await TreatmentService.promptTreatment(token, affliction);
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
+
+    if (!affliction) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
+      return;
     }
+
+    await TreatmentService.promptTreatment(token, affliction, actor);
   }
 
   static async openPoisonItem(_event, button) {
@@ -754,20 +1127,34 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
   }
 
   static async removeCoating(_event, button) {
-    const actorId = button.dataset.actorId;
     const weaponId = button.dataset.weaponId;
-    const actor = game.actors.get(actorId);
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
     if (!actor) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
       return;
     }
-    await WeaponCoatingStore.removeCoating(actor, weaponId);
+    const removed = await WeaponCoatingService.removeCoatingWithPermission(target, weaponId);
+    if (!removed) return;
     ui.notifications.info(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.REMOVE_SUCCESS'));
     this.render({ force: true });
   }
 
+  static async removeInjection(_event, button) {
+    const weaponId = button.dataset.weaponId;
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
+    if (!actor) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
+      return;
+    }
+    const removed = await WeaponCoatingService.removeInjectionWithPermission(target, weaponId);
+    if (!removed) return;
+    ui.notifications.info(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_REMOVE_SUCCESS'));
+    this.render({ force: true });
+  }
+
   static async addCoating(_event, button) {
-    const actorId = button.dataset.actorId;
     const weaponId = button.dataset.weaponId;
     const row = button.closest('.weapon-row');
     const select = row?.querySelector('.coating-poison-select');
@@ -778,7 +1165,8 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return;
     }
 
-    const actor = game.actors.get(actorId);
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
     if (!actor) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
       return;
@@ -791,45 +1179,41 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
       return;
     }
 
-    const afflictionData = AfflictionParser.parseFromItem(item);
-    if (!afflictionData) {
+    const finalAfflictionData = WeaponCoatingService._getPreparedCoatingAfflictionData(actor, item);
+    if (!finalAfflictionData) {
       ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.PARSE_ERROR'));
       return;
     }
 
-    // Remove existing coating (cleans up old effect) before replacing
-    const existing = WeaponCoatingStore.getCoating(actor, weaponId);
-    if (existing) {
-      await WeaponCoatingStore.removeCoating(actor, weaponId);
+    if (button.dataset.doublePoison === 'true') {
+      const existing = WeaponCoatingStore.getCoating(target, weaponId);
+      if (WeaponCoatingService._hasDoublePoisonLevelViolation(actor, existing, finalAfflictionData)) {
+        ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.DOUBLE_POISON_LEVEL_INVALID'));
+        return;
+      }
+      if (!WeaponCoatingService._shouldOfferDoublePoison(actor, existing, finalAfflictionData)) {
+        ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.DOUBLE_POISON_INVALID'));
+        return;
+      }
     }
 
     // Prompt for coating duration (always shows on GM client)
     const expirationMode = await WeaponCoatingService.promptCoatingDuration();
     if (expirationMode === null) return;
 
-    // Apply Toxicologist acid swap if applicable
-    const finalAfflictionData = WeaponCoatingService._applyToxicologistSwap(actor, afflictionData);
-
     const weaponName = weapon?.name ?? weaponId;
     const combat = game.combat;
     const poisonImg = item.img || null;
 
-    await WeaponCoatingStore.addCoating(actor, weaponId, {
+    const applied = await WeaponCoatingService._applyCoatingWithPermission(target, weaponId, {
       poisonItemUuid: itemUuid,
       poisonName: finalAfflictionData.name,
       weaponName,
       afflictionData: finalAfflictionData,
-      appliedRound: combat?.started ? combat.round : null,
-      appliedTimestamp: game.time.worldTime,
-      appliedCombatantId: WeaponCoatingService._findCombatantId(actor),
-      expirationMode
+      expirationMode,
+      poisonImg
     });
-
-    // Create visual coating effect on token
-    const coatingEffectUuid = await WeaponCoatingService.createCoatingEffect(actor, weaponName, finalAfflictionData.name, expirationMode, poisonImg);
-    if (coatingEffectUuid) {
-      await WeaponCoatingStore.updateCoating(actor, weaponId, { coatingEffectUuid });
-    }
+    if (!applied) return;
 
     // Consume one dose of the poison item
     const quantity = item.system?.quantity ?? 1;
@@ -843,17 +1227,293 @@ export class AfflictionManager extends foundry.applications.api.HandlebarsApplic
     this.render({ force: true });
   }
 
-  static async counteractAffliction(_event, button) {
-    const afflictionId = button.dataset.afflictionId;
-    const tokenId = button.dataset.tokenId;
-    const token = canvas.tokens.get(tokenId);
-
-    if (!token) {
-      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
+  static async installInjectionReservoir(_event, button) {
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
+    const weapon = actor?.items?.get(button.dataset.weaponId);
+    if (!weapon) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
       return;
     }
 
-    const affliction = AfflictionStore.getAffliction(token, afflictionId);
+    const installed = await WeaponCoatingService.installInjectionReservoir(actor, weapon);
+    if (!installed) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_RESERVOIR_UNAVAILABLE'));
+      return;
+    }
+
+    ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_RESERVOIR_INSTALLED', { weaponName: weapon.name }));
+    this.render({ force: true });
+  }
+
+  static async removeInjectionReservoir(_event, button) {
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
+    const weapon = actor?.items?.get(button.dataset.weaponId);
+    if (!weapon) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
+      return;
+    }
+
+    await WeaponCoatingService.removeInjectionReservoir(weapon);
+    ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_RESERVOIR_REMOVED', { weaponName: weapon.name }));
+    this.render({ force: true });
+  }
+
+  static async addInjection(_event, button) {
+    const weaponId = button.dataset.weaponId;
+    const row = button.closest('.weapon-row');
+    const select = row?.querySelector('.injection-poison-select');
+    const itemUuid = select?.value;
+
+    if (!itemUuid) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.SELECT_FIRST'));
+      return;
+    }
+
+    const target = await AfflictionManager._resolveCoatingTarget(button);
+    const actor = WeaponCoatingService._getActorFromTarget(target);
+    if (!actor) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
+      return;
+    }
+
+    const weapon = actor.items.get(weaponId);
+    if (!WeaponCoatingService._isInjectionWeapon(weapon)) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.NO_INJECTION_WEAPONS'));
+      return;
+    }
+
+    const item = await fromUuid(itemUuid);
+    if (!item) {
+      ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ITEM_LOAD_ERROR'));
+      return;
+    }
+
+    const finalAfflictionData = WeaponCoatingService._getPreparedInjectionAfflictionData(actor, item);
+    if (!finalAfflictionData) {
+      ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.PARSE_ERROR'));
+      return;
+    }
+
+    const existing = WeaponCoatingStore.getInjection(target, weaponId);
+    if (existing) {
+      const confirmed = await foundry.applications.api.DialogV2.confirm({
+        title: game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_REPLACE_TITLE'),
+        content: `<p>${game.i18n.format('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_REPLACE_CONTENT', { weaponName: weapon.name, existingPoison: existing.poisonName })}</p>`,
+        defaultYes: false
+      });
+      if (!confirmed) return;
+    }
+
+    const poisonImg = item.img || null;
+    const applied = await WeaponCoatingService._applyInjectionWithPermission(target, weaponId, {
+      poisonItemUuid: itemUuid,
+      poisonName: finalAfflictionData.name,
+      weaponName: weapon.name,
+      afflictionData: finalAfflictionData,
+      poisonImg
+    });
+    if (!applied) return;
+
+    const quantity = item.system?.quantity ?? 1;
+    if (quantity <= 1) {
+      await item.delete();
+    } else {
+      await item.update({ 'system.quantity': quantity - 1 });
+    }
+
+    ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.WEAPON_COATING.INJECTION_LOADED', { weaponName: weapon.name, poisonName: finalAfflictionData.name }));
+    this.render({ force: true });
+  }
+
+  static _parseRuleList(value) {
+    return String(value || '')
+      .split(/[\n,]/)
+      .map(v => v.trim())
+      .filter(Boolean);
+  }
+
+  static _getTraitOptions() {
+    return ['curse', 'disease', 'poison'].map(value => ({
+      value,
+      label: this._formatTraitLabel(value),
+    }));
+  }
+
+  static _isKnownBypassTrait(trait) {
+    return this._getTraitOptions().some(option => option.value === trait);
+  }
+
+  static _formatTraitLabel(value) {
+    return String(value || '')
+      .split('-')
+      .map(part => part ? part[0].toUpperCase() + part.slice(1) : part)
+      .join(' ');
+  }
+
+  static _collectTraitTags(panel) {
+    return [...panel.querySelectorAll('.source-rule-trait-tag')]
+      .map(tag => tag.dataset.trait)
+      .filter(Boolean);
+  }
+
+  static _appendTraitTag(panel, trait) {
+    const value = String(trait || '').trim();
+    if (!value) return;
+    if (!this._isKnownBypassTrait(value)) {
+      ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.SOURCE_IMMUNITY_UNKNOWN_TRAIT', { trait: value }));
+      return;
+    }
+
+    const list = panel.querySelector('.source-rule-trait-tags');
+    if (!list) return;
+    if ([...list.querySelectorAll('.source-rule-trait-tag')].some(tag => tag.dataset.trait === value)) return;
+
+    const tag = document.createElement('span');
+    tag.className = 'source-rule-trait-tag';
+    tag.dataset.trait = value;
+
+    const label = document.createElement('span');
+    label.className = 'source-rule-trait-label';
+    label.textContent = this._formatTraitLabel(value);
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.dataset.action = 'removeSourceRuleTrait';
+    removeButton.className = 'source-rule-trait-remove';
+    const removeIcon = document.createElement('i');
+    removeIcon.className = 'fas fa-times';
+    removeButton.append(removeIcon);
+
+    tag.append(label, removeButton);
+    list.appendChild(tag);
+  }
+
+  static async _resolveAfflictionKeyTags(entries) {
+    const tags = [];
+    for (const entry of entries || []) {
+      const key = entry.key || entry;
+      const uuid = entry.uuid || key;
+      let name = entry.name || key;
+      let canOpen = false;
+
+      if (uuid && typeof fromUuid === 'function') {
+        try {
+          const item = await fromUuid(uuid);
+          if (item) {
+            name = item.name || name;
+            canOpen = !!item.sheet;
+          }
+        } catch { /* keep stored label */ }
+      }
+
+      tags.push({ key, uuid, name, canOpen });
+    }
+    return tags;
+  }
+
+  static _collectAfflictionKeyTags(panel) {
+    return [...panel.querySelectorAll('.source-rule-key-tag')].map(tag => ({
+      key: tag.dataset.key,
+      name: tag.dataset.name || tag.dataset.key,
+      uuid: tag.dataset.uuid || tag.dataset.key,
+    })).filter(entry => entry.key);
+  }
+
+  static _appendAfflictionKeyTag(panel, entry) {
+    const list = panel.querySelector('.source-rule-key-tags');
+    if (!list || !entry?.key) return;
+    if ([...list.querySelectorAll('.source-rule-key-tag')].some(tag => tag.dataset.key === entry.key)) return;
+
+    const tag = document.createElement('span');
+    tag.className = 'source-rule-key-tag';
+    tag.dataset.key = entry.key;
+    tag.dataset.name = entry.name || entry.key;
+    tag.dataset.uuid = entry.uuid || entry.key;
+
+    const openButton = document.createElement('button');
+    openButton.type = 'button';
+    openButton.dataset.action = 'openSourceRuleAffliction';
+    openButton.dataset.uuid = entry.uuid || entry.key;
+    openButton.className = 'source-rule-key-open';
+    const openIcon = document.createElement('i');
+    openIcon.className = 'fas fa-circle-info';
+    openButton.append(openIcon, document.createTextNode(` ${entry.name || entry.key}`));
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.dataset.action = 'removeSourceRuleAffliction';
+    removeButton.className = 'source-rule-key-remove';
+    const removeIcon = document.createElement('i');
+    removeIcon.className = 'fas fa-times';
+    removeButton.append(removeIcon);
+
+    tag.append(openButton, removeButton);
+    list.appendChild(tag);
+  }
+
+  static async saveSourceImmunityBypassRule(_event, button) {
+    if (!game.user.isGM) return;
+
+    const actor = game.actors.get(button.dataset.actorId);
+    if (!actor) {
+      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.WEAPON_COATING.ACTOR_NOT_FOUND'));
+      return;
+    }
+
+    const panel = button.closest('.source-immunity-bypass-rule');
+    if (!panel) return;
+
+    const rule = {
+      enabled: panel.querySelector('[name="sourceRule.enabled"]')?.checked === true,
+      traits: AfflictionManager._collectTraitTags(panel),
+      afflictionKeys: AfflictionManager._collectAfflictionKeyTags(panel),
+    };
+
+    const saved = await ImmunityBypassRuleStore.saveRule(actor, rule);
+    if (!saved) return;
+
+    ui.notifications.info(game.i18n.format('PF2E_AFFLICTIONER.MANAGER.SOURCE_IMMUNITY_RULE_SAVED', {
+      actorName: actor.name
+    }));
+    this.render({ force: true });
+  }
+
+  static async openSourceRuleAffliction(_event, button) {
+    const uuid = button.dataset.uuid;
+    if (!uuid) return;
+    const item = await fromUuid(uuid);
+    item?.sheet?.render(true);
+  }
+
+  static async removeSourceRuleAffliction(_event, button) {
+    button.closest('.source-rule-key-tag')?.remove();
+  }
+
+  static async addSourceRuleTrait(_event, button) {
+    const panel = button.closest('.source-immunity-bypass-rule');
+    const input = panel?.querySelector('.source-rule-trait-input');
+    if (!panel || !input) return;
+
+    AfflictionManager._appendTraitTag(panel, input.value);
+    input.value = '';
+  }
+
+  static async removeSourceRuleTrait(_event, button) {
+    button.closest('.source-rule-trait-tag')?.remove();
+  }
+
+  static async counteractAffliction(_event, button) {
+    if (this.playerCoatingOnly) return;
+
+    const afflictionId = button.dataset.afflictionId;
+    const { token, actor } = AfflictionManager._resolveTarget(button);
+
+    const affliction = token
+      ? AfflictionStore.getAffliction(token, afflictionId)
+      : actor ? AfflictionStore.getAfflictionForActor(actor, afflictionId) : null;
+
     if (!affliction) {
       ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
       return;

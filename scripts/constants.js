@@ -1,4 +1,5 @@
 export const MODULE_ID = 'pf2e-afflictioner';
+export const DEFAULT_AFFLICTION_ICON = 'icons/svg/hazard.svg';
 
 export const AFFLICTION_TYPES = {
   POISON: 'poison',
@@ -14,6 +15,37 @@ export const DEGREE_OF_SUCCESS = {
 };
 
 export const DEFAULT_SETTINGS = {
+  'enableAddictionRules': {
+    name: 'PF2E_AFFLICTIONER.SETTINGS.ENABLE_ADDICTION_RULES_NAME',
+    hint: 'PF2E_AFFLICTIONER.SETTINGS.ENABLE_ADDICTION_RULES_HINT',
+    scope: 'world',
+    type: Boolean,
+    default: false,
+    config: true,
+    restricted: true,
+    onChange: async () => {
+      const { AfflictionManager } = await import('./managers/AfflictionManager.js');
+      AfflictionManager.currentInstance?.render({ force: true });
+    }
+  },
+  'poisonSuccessStageOne': {
+    name: 'PF2E_AFFLICTIONER.SETTINGS.POISON_SUCCESS_STAGE_ONE_NAME',
+    hint: 'PF2E_AFFLICTIONER.SETTINGS.POISON_SUCCESS_STAGE_ONE_HINT',
+    scope: 'world',
+    type: Boolean,
+    default: false,
+    config: true,
+    restricted: true
+  },
+  'adjustAfflictionDamage': {
+    name: 'PF2E_AFFLICTIONER.SETTINGS.ADJUST_AFFLICTION_DAMAGE_NAME',
+    hint: 'PF2E_AFFLICTIONER.SETTINGS.ADJUST_AFFLICTION_DAMAGE_HINT',
+    scope: 'world',
+    type: Boolean,
+    default: true,
+    config: true,
+    restricted: true
+  },
   'showVisualIndicators': {
     name: 'PF2E_AFFLICTIONER.SETTINGS.SHOW_INDICATORS_NAME',
     hint: 'PF2E_AFFLICTIONER.SETTINGS.SHOW_INDICATORS_HINT',
@@ -105,6 +137,15 @@ export const DEFAULT_SETTINGS = {
     config: true,
     restricted: true
   },
+  'allowPlayerWeaponCoatingAccess': {
+    name: 'PF2E_AFFLICTIONER.SETTINGS.ALLOW_PLAYER_WEAPON_COATING_ACCESS_NAME',
+    hint: 'PF2E_AFFLICTIONER.SETTINGS.ALLOW_PLAYER_WEAPON_COATING_ACCESS_HINT',
+    scope: 'world',
+    type: Boolean,
+    default: false,
+    config: true,
+    restricted: true
+  },
   'editedAfflictions': {
     name: 'PF2E_AFFLICTIONER.SETTINGS.EDITED_AFFLICTIONS_STORE_NAME',
     hint: 'PF2E_AFFLICTIONER.SETTINGS.EDITED_AFFLICTIONS_STORE_HINT',
@@ -122,10 +163,22 @@ export const DEFAULT_SETTINGS = {
     default: '',
     config: false,
     restricted: true
+  },
+  'migrationVersion': {
+    scope: 'world',
+    type: Number,
+    default: 0,
+    config: false,
+    restricted: true
   }
 };
 
-export const PERSISTENT_CONDITIONS = ['frightened', 'drained', 'stunned', 'doomed', 'wounded'];
+// Conditions with their own PF2e recovery/removal rules should outlive affliction stages.
+// Stage-bound conditions without default removal stay attached to the affliction effect.
+export const PERSISTENT_CONDITIONS = [
+  'confused', 'doomed', 'drained', 'dying', 'fascinated', 'fatigued',
+  'frightened', 'prone', 'sickened', 'stunned', 'unconscious', 'wounded'
+];
 
 export const VALUELESS_CONDITIONS = [
   'blinded', 'concealed', 'confused', 'controlled', 'dazzled', 'deafened',

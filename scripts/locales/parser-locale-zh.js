@@ -52,10 +52,14 @@ const _conditionDisplayMap = new Map([
 export const ZH_PARSER_LOCALE = {
   id: 'zh',
 
-  // ── Section header labels ──────────────────────────────────────────────────
-  stageLabel:       '阶段',
-  onsetLabel:       '潜伏期',
-  maxDurationLabel: '最大持续时间',
+  // ── Section header regex fragments ─────────────────────────────────────────
+  // Pre-escaped for regex use.  stageLabelRe must capture the stage number in group 1.
+  stageLabelRe:       '阶段\\s*(\\d+)',
+  onsetLabelRe:       '潜伏期',
+  maxDurationLabelRe: '最大持续时间',
+  // Chinese may omit whitespace between label and content.
+  afterLabel:    '\\s*',
+  afterLabelOpt: '\\s*',
 
   // ── Standalone patterns ────────────────────────────────────────────────────
   // "如同阶段 2"
@@ -65,13 +69,13 @@ export const ZH_PARSER_LOCALE = {
   // 死亡 = dead/dies, 即死 = instant death
   deathPattern:       /死亡|即死/i,
   // Duration at end of plain-text stage content, e.g. "持续 1 轮"
-  forDurationPattern: /持续\s*(\d+d\d+\s*[\u4e00-\u9fff]+|\d+\s*[\u4e00-\u9fff]+)\s*$/i,
+  forDurationPattern: /持续\s*(\d+d\d+(?:\s*[+-]\s*\d+)?\s*[\u4e00-\u9fff]+|\d+\s*[\u4e00-\u9fff]+)\s*$/i,
   // "1d6 火焰 或 寒冷 伤害"
   orDamagePattern:    /(\d+d\d+(?:\s*[+-]\s*\d+)?)\s*([\u4e00-\u9fff]+)\s*或\s*([\u4e00-\u9fff]+)\s*伤害/gi,
 
   // ── Duration ───────────────────────────────────────────────────────────────
   // CJK unit characters follow the number directly or with a space: "1轮" or "1 轮".
-  durationDiceRegex:  /(\d+d\d+)\s*([\u4e00-\u9fff]+|\w+)/i,
+  durationDiceRegex:  /(\d+d\d+(?:\s*[+-]\s*\d+)?)\s*([\u4e00-\u9fff]+|\w+)/i,
   durationFixedRegex: /(\d+)\s*([\u4e00-\u9fff]+|\w+)/i,
   durationUnitMap: {
     '轮':   'round',
@@ -114,6 +118,16 @@ export const ZH_PARSER_LOCALE = {
   // "速度-5尺状态减值" = speed –5-foot status penalty
   speedPenaltyPatterns: [
     { regex: /速度[\u2013\u2014-](\d+)尺状态减值/g, valueGroup: 1 },
+  ],
+
+  // ── Effect section label ──────────────────────────────────────────────────
+  effectLabelRe: '(?:效果|Effect)',
+
+  // ── Referenced affliction patterns ──────────────────────────────────────────
+  referencedAfflictionPatterns: [
+    // "暴露于 X" / "感染 X"
+    /暴露于\s*(.+?)(?:\s*[（(]|\s*$)/gi,
+    /感染\s*(.+?)(?:\s*[（(]|\s*$)/gi,
   ],
 
   // ── Multiple-exposure patterns ─────────────────────────────────────────────

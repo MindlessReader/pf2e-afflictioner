@@ -3,7 +3,8 @@ import * as AfflictionStore from '../stores/AfflictionStore.js';
 
 
 export function onGetSceneControlButtons(controls) {
-  if (!game.user.isGM) return;
+  const allowPlayer = game.settings.get(MODULE_ID, 'allowPlayerWeaponCoatingAccess');
+  if (!game.user.isGM && !allowPlayer) return;
   if (!game.settings.get(MODULE_ID, 'useTokenToolsButton')) return;
 
   const groups = Array.isArray(controls) ? controls : Object.values(controls || {});
@@ -35,7 +36,8 @@ export function onGetSceneControlButtons(controls) {
 }
 
 export function onRenderSceneControls() {
-  if (!game.user?.isGM) return;
+  const allowPlayer = game.settings.get(MODULE_ID, 'allowPlayerWeaponCoatingAccess');
+  if (!game.user?.isGM && !allowPlayer) return;
   if (!game.settings.get(MODULE_ID, 'useTokenToolsButton')) return;
 
   const toolEl = document.querySelector('[data-tool="pf2e-afflictioner-manage"]');
@@ -47,6 +49,11 @@ export function onRenderSceneControls() {
     return;
   }
 
+  if (!game.user.isGM && !selected[0]?.actor?.isOwner) {
+    toolEl.style.display = 'none';
+    return;
+  }
+
   toolEl.style.display = '';
   const afflictions = AfflictionStore.getAfflictions(selected[0]);
   const hasAfflictions = Object.keys(afflictions).length > 0;
@@ -54,8 +61,8 @@ export function onRenderSceneControls() {
 }
 
 export function onUpdateToken(tokenDocument, changes) {
-  if (!game.settings.get(MODULE_ID, 'useTokenToolsButton')) return;
   if (!foundry.utils.hasProperty(changes, `flags.${MODULE_ID}`)) return;
+  if (!game.settings.get(MODULE_ID, 'useTokenToolsButton')) return;
 
   const controlled = canvas?.tokens?.controlled ?? [];
   if (!controlled.some(t => t.document.id === tokenDocument.id)) return;
@@ -63,7 +70,16 @@ export function onUpdateToken(tokenDocument, changes) {
   ui.controls?.render();
 }
 
-export function onControlToken() {
+let controlsRenderQueued = false;
+
+function renderControlsForSelection() {
+  controlsRenderQueued = false;
   if (!game.settings.get(MODULE_ID, 'useTokenToolsButton')) return;
   ui.controls?.render();
+}
+
+export function onControlToken() {
+  if (controlsRenderQueued) return;
+  controlsRenderQueued = true;
+  queueMicrotask(renderControlsForSelection);
 }

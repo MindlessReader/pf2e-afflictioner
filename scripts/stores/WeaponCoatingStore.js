@@ -1,37 +1,108 @@
 import { MODULE_ID } from '../constants.js';
 
-export function getCoatings(actor) {
-  return actor.getFlag(MODULE_ID, 'weaponCoatings') || {};
+const suppressedEffectDeletionUuids = new Set();
+
+function _getDocument(target) {
+  if (target?.document) {
+    if (target.document.actorLink && target.actor) return target.actor;
+    return target.document;
+  }
+  if (target?.actorLink !== undefined && target.actor) {
+    return target.actorLink ? target.actor : target;
+  }
+  return target;
 }
 
-export function getCoating(actor, weaponId) {
-  return getCoatings(actor)[weaponId] || null;
+export function getCoatings(target) {
+  return _getDocument(target)?.getFlag(MODULE_ID, 'weaponCoatings') || {};
 }
 
-export async function addCoating(actor, weaponId, coatingData) {
-  const coatings = getCoatings(actor);
+export function getCoating(target, weaponId) {
+  return getCoatings(target)[weaponId] || null;
+}
+
+export function getInjections(target) {
+  return _getDocument(target)?.getFlag(MODULE_ID, 'weaponInjections') || {};
+}
+
+export function getInjection(target, weaponId) {
+  return getInjections(target)[weaponId] || null;
+}
+
+export async function addCoating(target, weaponId, coatingData) {
+  const doc = _getDocument(target);
+  const coatings = getCoatings(target);
   coatings[weaponId] = coatingData;
-  await actor.setFlag(MODULE_ID, 'weaponCoatings', coatings);
+  await doc.setFlag(MODULE_ID, 'weaponCoatings', coatings);
 }
 
-export async function updateCoating(actor, weaponId, updates) {
-  const coatings = getCoatings(actor);
+export async function addInjection(target, weaponId, injectionData) {
+  const doc = _getDocument(target);
+  const injections = getInjections(target);
+  injections[weaponId] = injectionData;
+  await doc.setFlag(MODULE_ID, 'weaponInjections', injections);
+}
+
+export async function updateCoating(target, weaponId, updates) {
+  const doc = _getDocument(target);
+  const coatings = getCoatings(target);
   if (!coatings[weaponId]) return;
   Object.assign(coatings[weaponId], updates);
-  await actor.setFlag(MODULE_ID, 'weaponCoatings', coatings);
+  await doc.setFlag(MODULE_ID, 'weaponCoatings', coatings);
 }
 
-export async function removeCoating(actor, weaponId) {
-  const coating = getCoating(actor, weaponId);
+export async function updateInjection(target, weaponId, updates) {
+  const doc = _getDocument(target);
+  const injections = getInjections(target);
+  if (!injections[weaponId]) return;
+  Object.assign(injections[weaponId], updates);
+  await doc.setFlag(MODULE_ID, 'weaponInjections', injections);
+}
+
+export async function removeCoating(target, weaponId) {
+  const doc = _getDocument(target);
+  const coating = getCoating(target, weaponId);
   if (coating?.coatingEffectUuid) {
+    suppressedEffectDeletionUuids.add(coating.coatingEffectUuid);
     try {
       const effect = await fromUuid(coating.coatingEffectUuid);
       if (effect) await effect.delete();
     } catch (e) {
       console.warn('PF2e Afflictioner | Could not remove coating effect:', e);
+    } finally {
+      suppressedEffectDeletionUuids.delete(coating.coatingEffectUuid);
     }
   }
-  await actor.unsetFlag(MODULE_ID, `weaponCoatings.${weaponId}`);
+  await doc.unsetFlag(MODULE_ID, `weaponCoatings.${weaponId}`);
+}
+
+export async function removeCoatingFlag(target, weaponId) {
+  await _getDocument(target)?.unsetFlag(MODULE_ID, `weaponCoatings.${weaponId}`);
+}
+
+export async function removeInjection(target, weaponId) {
+  const doc = _getDocument(target);
+  const injection = getInjection(target, weaponId);
+  if (injection?.injectionEffectUuid) {
+    suppressedEffectDeletionUuids.add(injection.injectionEffectUuid);
+    try {
+      const effect = await fromUuid(injection.injectionEffectUuid);
+      if (effect) await effect.delete();
+    } catch (e) {
+      console.warn('PF2e Afflictioner | Could not remove injection effect:', e);
+    } finally {
+      suppressedEffectDeletionUuids.delete(injection.injectionEffectUuid);
+    }
+  }
+  await doc.unsetFlag(MODULE_ID, `weaponInjections.${weaponId}`);
+}
+
+export async function removeInjectionFlag(target, weaponId) {
+  await _getDocument(target)?.unsetFlag(MODULE_ID, `weaponInjections.${weaponId}`);
+}
+
+export function isCoatingEffectDeletionSuppressed(effectUuid) {
+  return suppressedEffectDeletionUuids.has(effectUuid);
 }
 
 export function getAllCoatingsOnCanvas() {
@@ -39,11 +110,14 @@ export function getAllCoatingsOnCanvas() {
   for (const token of canvas.tokens.placeables) {
     const actor = token.actor;
     if (!actor) continue;
-    const coatings = getCoatings(actor);
+    const coatings = getCoatings(token);
     for (const [weaponId, coating] of Object.entries(coatings)) {
       result.push({
+        actor,
         actorId: actor.id,
-        actorName: actor.name,
+        actorUuid: actor.uuid || actor.id,
+        tokenId: token.id,
+        actorName: token.name || actor.name,
         weaponId,
         ...coating
       });

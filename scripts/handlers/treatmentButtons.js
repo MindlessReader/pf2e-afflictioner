@@ -1,4 +1,5 @@
 import * as AfflictionStore from '../stores/AfflictionStore.js';
+import { getSystemFlags } from '../systemCompat.js';
 
 export function registerTreatmentButtonHandlers(root) {
   const rollTreatmentButtons = root.querySelectorAll('.affliction-roll-treatment');
@@ -6,33 +7,46 @@ export function registerTreatmentButtonHandlers(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
       const afflictionId = btn.dataset.afflictionId;
       const dc = parseInt(btn.dataset.dc);
 
-      const token = canvas.tokens.get(tokenId);
-      if (!token) {
+      let token = tokenId ? canvas.tokens.get(tokenId) : null;
+      if (!token && actorId) {
+        token = AfflictionStore.findTokenForActor(game.actors.get(actorId));
+      }
+
+      const actor = token?.actor || (actorId ? game.actors.get(actorId) : null);
+      if (!actor) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
         return;
       }
 
-      const affliction = AfflictionStore.getAffliction(token, afflictionId);
+      const affliction = token
+        ? AfflictionStore.getAffliction(token, afflictionId)
+        : AfflictionStore.getAfflictionForActor(actor, afflictionId);
       if (!affliction) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.AFFLICTION_NOT_FOUND'));
         return;
       }
 
-      const treater = canvas.tokens.controlled[0] || token;
-      const treatingActor = treater.actor;
+      const treater = canvas.tokens.controlled[0];
+      const treatingActor = treater?.actor || actor;
 
       if (!treatingActor.skills?.medicine) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.NO_MEDICINE_SKILL'));
         return;
       }
 
-      const roll = await treatingActor.skills.medicine.roll({ dc: { value: dc } });
+      // Tag the roll as the Treat action so PF2e rule elements predicated on it apply
+      const action = affliction.type === 'poison' ? 'treat-poison' : 'treat-disease';
+      const roll = await treatingActor.skills.medicine.roll({
+        dc: { value: dc },
+        extraRollOptions: [`action:${action}`],
+      });
 
       const { SocketService } = await import('../services/SocketService.js');
-      await SocketService.requestHandleTreatment(tokenId, afflictionId, roll.total, dc);
+      await SocketService.requestHandleTreatment(tokenId, afflictionId, roll.total, dc, actorId, treatingActor.id);
 
       btn.disabled = true;
     });
@@ -44,7 +58,7 @@ export async function addTreatmentAfflictionSelection(message, htmlElement) {
 
   if (htmlElement.dataset.treatmentSelectionEnabled === 'true') return;
 
-  const flags = message.flags?.pf2e;
+  const flags = getSystemFlags(message);
   if (!flags?.context?.type || flags.context.type !== 'skill-check') return;
 
   const options = flags.context?.options || [];
@@ -104,7 +118,7 @@ export async function addTreatmentAfflictionSelection(message, htmlElement) {
       button.addEventListener('click', async () => {
         try {
           const { TreatmentService } = await import('../services/TreatmentService.js');
-          await TreatmentService.handleTreatmentResult(token, affliction, rollTotal, affliction.dc);
+          await TreatmentService.handleTreatmentResult(token, affliction, rollTotal, affliction.dc, null, actor);
 
           button.disabled = true;
           button.style.opacity = '0.5';

@@ -1,6 +1,10 @@
 import * as AfflictionStore from '../stores/AfflictionStore.js';
-import { PERSISTENT_CONDITIONS } from '../constants.js';
+import { DEFAULT_AFFLICTION_ICON, PERSISTENT_CONDITIONS } from '../constants.js';
 import { getParserLocale } from '../locales/parser-locales.js';
+import { getConditionPack, getConditionUuidFromEntry } from '../systemCompat.js';
+import { RecoveryRestrictionService } from './RecoveryRestrictionService.js';
+import { AfflictionDamageService } from './AfflictionDamageService.js';
+import { ToxicologistService } from './ToxicologistService.js';
 
 export class AfflictionEffectBuilder {
   static async createOrUpdateEffect(token, actor, affliction, stage) {
@@ -21,8 +25,8 @@ export class AfflictionEffectBuilder {
       const badgeConfig = this._buildBadgeConfig(affliction);
       const durationConfig = this._buildDurationConfig(affliction, stage);
 
-      let itemImg = 'icons/svg/hazard.svg';
-      if (affliction.sourceItemUuid) {
+      let itemImg = affliction.img || DEFAULT_AFFLICTION_ICON;
+      if (!affliction.img && affliction.sourceItemUuid) {
         try {
           const notify = ui.notifications.notify;
           ui.notifications.notify = () => { };
@@ -50,7 +54,10 @@ export class AfflictionEffectBuilder {
         flags: {
           'pf2e-afflictioner': {
             afflictionId: affliction.id,
-            isAfflictionEffect: true
+            isAfflictionEffect: true,
+            tracksUnhealableDamage: RecoveryRestrictionService.preventsHealing(affliction),
+            unhealableDamage: 0,
+            unhealableDamageApplications: {}
           }
         }
       };
@@ -63,30 +70,34 @@ export class AfflictionEffectBuilder {
     }
   }
 
-  static async updateEffect(token, _actor, affliction, stage, bonuses) {
+  static async updateEffect(token, actor, affliction, stage, bonuses) {
     try {
       const effect = await fromUuid(affliction.appliedEffectUuid);
       if (!effect) return null;
 
-      const rules = await this._buildRulesFromStage(affliction, stage, bonuses);
+      let rules = await this._buildRulesFromStage(affliction, stage, bonuses);
+      rules = RecoveryRestrictionService.preserveDebtRule(rules, effect, affliction);
       const stageDesc = this._buildStageDescription(affliction, stage);
       const shouldBeUnidentified = this.shouldBeUnidentified(affliction);
       const badgeConfig = this._buildBadgeConfig(affliction);
       const durationConfig = this._buildDurationConfig(affliction, stage);
 
       if (!shouldBeUnidentified && !affliction.hasBeenIdentified) {
-        await AfflictionStore.updateAffliction(token, affliction.id, {
-          hasBeenIdentified: true
-        });
+        if (token) await AfflictionStore.updateAffliction(token, affliction.id, { hasBeenIdentified: true });
+        else await AfflictionStore.updateAfflictionForActor(actor, affliction.id, { hasBeenIdentified: true });
       }
 
-      await effect.update({
+      const updateData = {
         'system.badge': badgeConfig,
         'system.duration': durationConfig,
         'system.rules': rules,
         'system.description.value': stageDesc,
         'system.unidentified': shouldBeUnidentified
-      });
+      };
+      updateData['flags.pf2e-afflictioner.tracksUnhealableDamage'] = RecoveryRestrictionService.preventsHealing(affliction);
+      if (affliction.img) updateData.img = affliction.img;
+
+      await effect.update(updateData);
 
       return effect.uuid;
     } catch (error) {
@@ -173,8 +184,13 @@ export class AfflictionEffectBuilder {
 
   static async _buildRulesFromStage(affliction, stage, bonuses) {
     const rules = [];
+    if (affliction.isAddiction && (affliction.inOnset || affliction.suppressedUntil > game.time.worldTime)) return rules;
 
-    rules.push(...bonuses.map(bonus => {
+    if (Array.isArray(stage.ruleElements)) {
+      rules.push(...stage.ruleElements.map(rule => this._cloneRuleElement(rule)));
+    }
+
+    for (const bonus of bonuses) {
       const rule = {
         key: 'FlatModifier',
         selector: bonus.selector,
@@ -183,8 +199,8 @@ export class AfflictionEffectBuilder {
         label: affliction.name
       };
       if (bonus.predicate) rule.predicate = bonus.predicate;
-      return rule;
-    }));
+      this._pushRuleIfNew(rules, rule);
+    }
 
     if (stage.weakness && stage.weakness.length > 0) {
       for (const weak of stage.weakness) {
@@ -200,7 +216,8 @@ export class AfflictionEffectBuilder {
     if (stage.conditions && stage.conditions.length > 0) {
       for (const condition of stage.conditions) {
         if (condition.name === 'persistent damage' || condition.name === 'persistent-damage') continue;
-        if (PERSISTENT_CONDITIONS.includes(condition.name)) continue;
+        if (!affliction.isAddiction && condition.duration) continue;
+        if (!affliction.isAddiction && PERSISTENT_CONDITIONS.includes(condition.name)) continue;
 
         const conditionUuid = await this.getConditionUuid(condition.name);
         if (conditionUuid) {
@@ -226,6 +243,30 @@ export class AfflictionEffectBuilder {
     }
 
     return rules;
+  }
+
+  static _pushRuleIfNew(rules, rule) {
+    const flatModifierKey = candidate => {
+      if (candidate?.key !== 'FlatModifier') return null;
+      return JSON.stringify({
+        key: candidate.key,
+        selector: candidate.selector,
+        type: candidate.type,
+        value: candidate.value,
+        predicate: candidate.predicate || [],
+      });
+    };
+
+    const ruleKey = flatModifierKey(rule);
+    if (ruleKey && rules.some(existing => flatModifierKey(existing) === ruleKey)) return;
+
+    rules.push(rule);
+  }
+
+  static _cloneRuleElement(rule) {
+    return globalThis.foundry?.utils?.deepClone
+      ? foundry.utils.deepClone(rule)
+      : JSON.parse(JSON.stringify(rule));
   }
 
   static extractBonuses(effectText) {
@@ -255,6 +296,28 @@ export class AfflictionEffectBuilder {
             });
           }
         }
+      }
+    }
+
+    // Status/circumstance/item penalties: "–2 status penalty to checks made to Recall Knowledge"
+    // Supports en-dash \u2013, em-dash \u2014, and ASCII hyphen.
+    const penaltyRe = /[\u2013\u2014-](\d+)\s+(item|circumstance|status)\s+penalty\s+to\s+([^(]+)/gi;
+    for (const match of effectText.matchAll(penaltyRe)) {
+      const value = -parseInt(match[1]);
+      const type = match[2].toLowerCase();
+      const targetText = match[3];
+
+      const targets = targetText.split(/,\s*(?:and\s+)?|\s+and\s+/);
+      for (const target of targets) {
+        const trimmed = target.trim().replace(/\s+checks?$/i, '').replace(/\s+made$/i, '');
+        if (!trimmed) continue;
+
+        bonuses.push({
+          value,
+          type,
+          selector: this.parseSelector(trimmed),
+          predicate: this.parsePredicate(trimmed)
+        });
       }
     }
 
@@ -290,6 +353,7 @@ export class AfflictionEffectBuilder {
     if (lower.includes('perception')) return 'perception';
     if (lower.includes('acrobatics')) return 'acrobatics';
     if (lower.includes('athletics')) return 'athletics';
+    if (lower.includes('recall knowledge')) return 'skill-check';
     if (lower.includes('skill') || lower.includes('check')) return 'skill-check';
 
     return 'attack-roll';
@@ -304,6 +368,7 @@ export class AfflictionEffectBuilder {
     if (lower.includes('against fear')) predicates.push('item:trait:fear');
     if (lower.includes('against poison')) predicates.push('item:trait:poison');
     if (lower.includes('against disease')) predicates.push('item:trait:disease');
+    if (lower.includes('recall knowledge')) predicates.push('action:recall-knowledge');
 
     return predicates.length > 0 ? predicates : undefined;
   }
@@ -314,8 +379,8 @@ export class AfflictionEffectBuilder {
     for (const condition of stage.conditions) {
       if (condition.name !== 'persistent damage' && condition.name !== 'persistent-damage') continue;
 
-      const formula = condition.persistentFormula || '1d6';
-      const damageType = condition.persistentType || 'untyped';
+      const formula = AfflictionDamageService.adjustFormula(condition.persistentFormula || '1d6', affliction);
+      const damageType = ToxicologistService.resolveDamageType(condition.persistentType || 'untyped', affliction);
       const dc = affliction.dc || 15;
 
       const baseCondition = game.pf2e.ConditionManager.getCondition('persistent-damage');
@@ -323,6 +388,8 @@ export class AfflictionEffectBuilder {
         console.warn('PF2e Afflictioner | Could not find persistent-damage condition');
         continue;
       }
+
+      await this.removePersistentDamage(actor, affliction.id, damageType);
 
       const source = foundry.utils.mergeObject(baseCondition.toObject(), {
         system: { persistent: { formula, damageType, dc } },
@@ -333,11 +400,12 @@ export class AfflictionEffectBuilder {
     }
   }
 
-  static async removePersistentDamage(actor, afflictionId) {
+  static async removePersistentDamage(actor, afflictionId, damageType = null) {
     const persistentConditions = actor.itemTypes.condition.filter(c =>
       c.slug === 'persistent-damage' &&
       c.flags?.['pf2e-afflictioner']?.afflictionId === afflictionId &&
-      c.flags?.['pf2e-afflictioner']?.persistentDamage === true
+      c.flags?.['pf2e-afflictioner']?.persistentDamage === true &&
+      (damageType === null || c.system?.persistent?.damageType === damageType)
     );
 
     for (const condition of persistentConditions) {
@@ -346,10 +414,11 @@ export class AfflictionEffectBuilder {
   }
 
   static async applyPersistentConditions(actor, affliction, stage) {
+    if (affliction.isAddiction) return;
     if (!stage.conditions) return;
 
     for (const condition of stage.conditions) {
-      if (!PERSISTENT_CONDITIONS.includes(condition.name)) continue;
+      if (!condition.duration && !PERSISTENT_CONDITIONS.includes(condition.name)) continue;
 
       const slug = condition.name.toLowerCase();
       const conditionUuid = await this.getConditionUuid(slug);
@@ -367,6 +436,46 @@ export class AfflictionEffectBuilder {
       const conditionItem = await fromUuid(conditionUuid);
       if (!conditionItem) continue;
 
+      if (condition.duration) {
+        const grantRule = {
+          key: 'GrantItem',
+          uuid: conditionUuid,
+          allowDuplicate: true,
+          inMemoryOnly: true,
+          onDeleteActions: { grantee: 'restrict' }
+        };
+        if (condition.value) {
+          grantRule.alterations = [{
+            mode: 'override',
+            property: 'badge-value',
+            value: condition.value
+          }];
+        }
+
+        await actor.createEmbeddedDocuments('Item', [{
+          type: 'effect',
+          name: `${affliction.name || 'Affliction'} - ${conditionItem.name || slug}`,
+          img: conditionItem.img || DEFAULT_AFFLICTION_ICON,
+          system: {
+            description: { value: `<p>${conditionItem.name || slug}</p>` },
+            tokenIcon: { show: true },
+            duration: this._buildConditionDurationConfig(condition.duration),
+            badge: null,
+            rules: [grantRule],
+            slug: `${slug}-timed-affliction-condition`,
+            unidentified: false
+          },
+          flags: {
+            'pf2e-afflictioner': {
+              afflictionId: affliction.id,
+              persistentCondition: true,
+              timedCondition: true
+            }
+          }
+        }]);
+        continue;
+      }
+
       const source = conditionItem.toObject();
       source.flags = source.flags || {};
       source.flags['pf2e-afflictioner'] = { afflictionId: affliction.id, persistentCondition: true };
@@ -379,19 +488,47 @@ export class AfflictionEffectBuilder {
     }
   }
 
-  static async getConditionUuid(conditionName) {
-    const slug = conditionName.toLowerCase();
+  static _buildConditionDurationConfig(duration) {
+    if (!duration) return null;
+    return {
+      value: duration.value ?? -1,
+      unit: this._normalizeUnit(duration.unit || 'round'),
+      expiry: 'turn-start',
+      sustained: false
+    };
+  }
 
-    const pack = game.packs.get('pf2e.conditionitems');
+  static async getConditionUuid(conditionName) {
+    const slug = this.normalizeConditionSlug(conditionName);
+    if (!slug) return null;
+
+    const conditionManager = game.pf2e?.ConditionManager;
+    if (conditionManager?.getCondition) {
+      try {
+        const condition = conditionManager.getCondition(slug);
+        const uuid = condition?.uuid || condition?.sourceId || condition?._stats?.compendiumSource;
+        if (uuid) return uuid;
+      } catch {
+        // Fall back to compendium index lookup below.
+      }
+    }
+
+    const pack = getConditionPack();
     if (!pack) {
-      console.warn(`PF2e Afflictioner | Could not find pf2e.conditionitems compendium`);
+      console.warn('PF2e Afflictioner | Could not find conditions compendium');
       return null;
     }
 
-    const index = await pack.getIndex();
+    let index;
+    try {
+      index = await pack.getIndex({ fields: ['system.slug'] });
+    } catch {
+      index = await pack.getIndex();
+    }
+
     const entry = index.find(i =>
-      i.name.toLowerCase() === slug ||
-      (i.system?.slug && i.system.slug === slug)
+      this.normalizeConditionSlug(i.name) === slug ||
+      this.normalizeConditionSlug(i.system?.slug) === slug
     );
 
     if (!entry) {
@@ -399,6 +536,13 @@ export class AfflictionEffectBuilder {
       return null;
     }
 
-    return `Compendium.pf2e.conditionitems.Item.${entry._id}`;
+    return getConditionUuidFromEntry(pack, entry._id);
+  }
+
+  static normalizeConditionSlug(conditionName) {
+    return String(conditionName || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-');
   }
 }

@@ -8,6 +8,7 @@ export class AfflictionTimerService {
     const afflictions = AfflictionStore.getAfflictions(token);
 
     for (const [id, affliction] of Object.entries(afflictions)) {
+      if (affliction.isAddiction) continue;
       if (shouldSkipAffliction(affliction)) continue;
 
       if (affliction.inOnset && affliction.onsetRemaining > 0) {
@@ -28,14 +29,14 @@ export class AfflictionTimerService {
           const tokenCombatant = combat.combatants.find(c => c.tokenId === token.id);
           const resolvedDuration = durationCopy?.value > 0
             ? { value: durationCopy.value, unit: durationCopy.unit }
-            : undefined;
+            : null;
           const onsetUpdates = {
             inOnset: false,
             currentStage: targetStage,
             onsetRemaining: 0,
             durationElapsed: 0,
             nextSaveRound: combat.round + durationRounds,
-            ...(resolvedDuration && { currentStageResolvedDuration: resolvedDuration }),
+            currentStageResolvedDuration: resolvedDuration,
             nextSaveInitiative: tokenCombatant?.initiative
           };
 
@@ -84,6 +85,7 @@ export class AfflictionTimerService {
     const afflictions = AfflictionStore.getAfflictions(token);
 
     for (const [_id, affliction] of Object.entries(afflictions)) {
+      if (affliction.isAddiction) continue;
       if (!affliction.maxDuration) continue;
 
       if (affliction.inOnset) continue;
@@ -238,7 +240,8 @@ export class AfflictionTimerService {
       : affliction.stages[affliction.currentStage - 1];
     if (!stage || !stage.duration) return;
 
-    const stageDurationSeconds = AfflictionParser.durationToSeconds(stage.duration);
+    const stageDurationSeconds = AfflictionParser.durationToSeconds(AfflictionParser.getStageDuration(affliction, stage));
+    if (stageDurationSeconds <= 0) return;
 
     const newElapsed = (affliction.durationElapsed || 0) + deltaSeconds;
 
@@ -255,25 +258,31 @@ export class AfflictionTimerService {
     }
   }
 
-  static async checkForScheduledSaves(token, combat, AfflictionService) {
+  static async checkForScheduledSaves(token, combat, AfflictionService, combatant = null) {
     const afflictions = AfflictionStore.getAfflictions(token);
+    const triggerInitiative = combatant?.initiative ?? combat.combatant?.initiative;
 
     for (const [_id, affliction] of Object.entries(afflictions)) {
+      if (affliction.isAddiction) continue;
       if (affliction.inOnset) continue;
       if (shouldSkipAffliction(affliction)) continue;
+      if (affliction.nextSaveRound == null) continue;
 
       const isOverdue = combat.round > affliction.nextSaveRound;
       const isDueNow = combat.round === affliction.nextSaveRound &&
-        affliction.nextSaveInitiative === combat.combatant.initiative;
+        affliction.nextSaveInitiative === triggerInitiative;
 
       if (isOverdue || isDueNow) {
-        await AfflictionStore.updateAffliction(token, affliction.id, { nextSaveRound: null });
+        await AfflictionStore.updateAffliction(token, affliction.id, {
+          nextSaveRound: null,
+          nextSaveInitiative: null
+        });
         await AfflictionService.promptSave(token, affliction);
       }
     }
   }
 
-  static buildExpirationData(_affliction, stage, token) {
+  static buildExpirationData(affliction, stage, token) {
     const combat = game.combat;
 
     if (!stage.duration) {
@@ -281,7 +290,7 @@ export class AfflictionTimerService {
     }
 
     if (combat) {
-      const durationSeconds = AfflictionParser.durationToSeconds(stage.duration);
+      const durationSeconds = AfflictionParser.durationToSeconds(AfflictionParser.getStageDuration(affliction, stage));
       const durationRounds = Math.ceil(durationSeconds / 6);
       const tokenCombatant = combat.combatants.find(c => c.tokenId === token.id);
 
@@ -292,7 +301,7 @@ export class AfflictionTimerService {
         timestamp: null
       };
     } else {
-      const durationSeconds = AfflictionParser.durationToSeconds(stage.duration);
+      const durationSeconds = AfflictionParser.durationToSeconds(AfflictionParser.getStageDuration(affliction, stage));
       return {
         type: "worldTime",
         round: null,

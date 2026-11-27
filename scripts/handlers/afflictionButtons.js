@@ -1,11 +1,15 @@
 import * as AfflictionStore from '../stores/AfflictionStore.js';
 import { AfflictionService } from '../services/AfflictionService.js';
 import { AfflictionParser } from '../services/AfflictionParser.js';
-import { shouldSkipAffliction } from '../utils.js';
+import { applyMessageAfflictionContext, shouldSkipPromptAffliction } from '../utils.js';
+import { AfflictionItemResolver } from '../services/AfflictionItemResolver.js';
 import { FeatsService } from '../services/FeatsService.js';
+import { getSystemFlags } from '../systemCompat.js';
 import { DEGREE_OF_SUCCESS } from '../constants.js';
+import { RecoveryRestrictionService } from '../services/RecoveryRestrictionService.js';
+import { AfflictionDamageService } from '../services/AfflictionDamageService.js';
 
-function applyAddendumModifications(afflictionData, messageContent) {
+export function applyAddendumModifications(afflictionData, messageContent) {
   const addendums = AfflictionParser.parseAddendums(messageContent);
 
   if (addendums.hasPrimaMateria) {
@@ -47,7 +51,7 @@ function findItemCardContent(itemUuid) {
   const messages = game.messages.contents;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg.flags?.pf2e?.origin?.uuid === itemUuid && msg.content?.includes('addendum')) {
+    if (getSystemFlags(msg)?.origin?.uuid === itemUuid && msg.content?.includes('addendum')) {
       return msg.content;
     }
   }
@@ -71,9 +75,13 @@ function registerDamageButtons(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
       const afflictionId = btn.dataset.afflictionId;
 
-      const token = canvas.tokens.get(tokenId);
+      let token = tokenId ? canvas.tokens.get(tokenId) : null;
+      if (!token && actorId) {
+        token = AfflictionStore.findTokenForActor(game.actors.get(actorId));
+      }
       if (!token) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
         return;
@@ -110,11 +118,9 @@ function registerDamageButtons(root) {
 
           const cleanFormula = formula.trim().replace(/\[.*$/, '');
 
-          const damageRoll = await new Roll(cleanFormula).evaluate({ async: true });
+          const damageRoll = await new Roll(AfflictionDamageService.adjustFormula(cleanFormula, affliction)).evaluate({ async: true });
 
-          const enrichedFlavor = type !== 'untyped'
-            ? `${affliction.name} - Stage ${affliction.currentStage}: @Damage[${cleanFormula}[${type}]]`
-            : `${affliction.name} - Stage ${affliction.currentStage}: @Damage[${cleanFormula}]`;
+          const enrichedFlavor = `${affliction.name} - Stage ${affliction.currentStage}: ${RecoveryRestrictionService.buildDamageLink(cleanFormula, type, affliction)}`;
 
           await damageRoll.toMessage({
             speaker: ChatMessage.getSpeaker({ token: token }),
@@ -140,8 +146,12 @@ function registerTargetButtons(root) {
     button.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       const tokenId = btn.dataset.tokenId;
+      const actorId = btn.dataset.actorId;
 
-      const token = canvas.tokens.get(tokenId);
+      let token = tokenId ? canvas.tokens.get(tokenId) : null;
+      if (!token && actorId) {
+        token = AfflictionStore.findTokenForActor(game.actors.get(actorId));
+      }
       if (!token) {
         ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
         return;
@@ -159,7 +169,7 @@ async function addApplyAfflictionButton(message, htmlElement) {
 
   if (htmlElement.dataset.applyAfflictionEnabled === 'true') return;
 
-  const notes = message.flags?.pf2e?.context?.notes || [];
+  const notes = getSystemFlags(message)?.context?.notes || [];
 
   let afflictionNote = notes.find(note => {
     const text = note.text || '';
@@ -185,7 +195,7 @@ async function addApplyAfflictionButton(message, htmlElement) {
 
   if (!afflictionNote) return;
 
-  const target = message.flags?.pf2e?.context?.target;
+  const target = getSystemFlags(message)?.context?.target;
   if (!target?.token) return;
 
   htmlElement.dataset.applyAfflictionEnabled = 'true';
@@ -203,14 +213,29 @@ async function addApplyAfflictionButton(message, htmlElement) {
 
   if (!item) return;
 
-  const afflictionData = AfflictionParser.parseFromItem(item);
-  if (!afflictionData) return;
+  const afflictionData = await AfflictionItemResolver.resolveFromItem(item);
+  if (!afflictionData || shouldSkipPromptAffliction(afflictionData)) return;
 
-  // Always prefer the DC from the note — it's computed at roll time with elite/weak adjustments applied
+  // Store the origin actor so referenced afflictions can look up items on it later
+  afflictionData.originActorUuid = actor.uuid;
+  afflictionData.originActorId = actor.id || afflictionData.originActorId || null;
+  AfflictionService.applyOriginActorMetadata(afflictionData, actor);
+
+  // Always prefer DC and save type from the note — they're computed at roll time with elite/weak adjustments applied
   const noteDcMatch = afflictionNote.text?.match(/data-pf2-dc="(\d+)"/i);
   if (noteDcMatch) {
     afflictionData.dc = parseInt(noteDcMatch[1]);
   }
+
+  const noteSaveMatch = afflictionNote.text?.match(/data-pf2-check="(\w+)"/i);
+  if (noteSaveMatch) {
+    const noteType = noteSaveMatch[1].toLowerCase();
+    if (['fortitude', 'reflex', 'will'].includes(noteType)) {
+      afflictionData.saveType = noteType;
+    }
+  }
+
+  applyMessageAfflictionContext(afflictionData, message);
 
   // Check for addendums from the original item card (this message is a damage roll, not the item card)
   const itemCardContent = findItemCardContent(item.uuid);
@@ -219,8 +244,8 @@ async function addApplyAfflictionButton(message, htmlElement) {
   }
 
   // Blowgun Poisoner: degrade the target's initial save if the attacker critically hit with a blowgun
-  const attackOutcome = message.flags?.pf2e?.context?.outcome;
-  const attackOptions = message.flags?.pf2e?.context?.options ?? [];
+  const attackOutcome = getSystemFlags(message)?.context?.outcome;
+  const attackOptions = getSystemFlags(message)?.context?.options ?? [];
   const isBlowgunAttack = attackOptions.some(opt => typeof opt === 'string' && opt.includes('blowgun'));
   if (
     attackOutcome === DEGREE_OF_SUCCESS.CRITICAL_SUCCESS &&
@@ -247,16 +272,23 @@ async function addApplyAfflictionButton(message, htmlElement) {
 
   button.addEventListener('click', async () => {
     try {
-      const targetTokenDoc = await fromUuid(target.token);
-      if (!targetTokenDoc) {
-        ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
-        return;
-      }
-
-      const token = targetTokenDoc.object;
-      if (!token) {
-        ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
-        return;
+      // If the user has exactly one token targeted at click time, use it — this allows
+      // redirecting the affliction to a Guardian who used Intercept Attack.
+      const currentTargets = Array.from(game.user.targets);
+      let token;
+      if (currentTargets.length === 1) {
+        token = currentTargets[0];
+      } else {
+        const targetTokenDoc = await fromUuid(target.token);
+        if (!targetTokenDoc) {
+          ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
+          return;
+        }
+        token = targetTokenDoc.object;
+        if (!token) {
+          ui.notifications.error(game.i18n.localize('PF2E_AFFLICTIONER.ERRORS.TOKEN_NOT_FOUND'));
+          return;
+        }
       }
 
       await AfflictionService.promptInitialSave(token, afflictionData);
@@ -282,9 +314,13 @@ async function addApplyAfflictionToSelectedButton(message, htmlElement) {
     return;
   }
 
-  const itemUuid = message.flags?.pf2e?.origin?.uuid;
+  const itemUuid = getSystemFlags(message)?.origin?.uuid;
 
   if (!itemUuid) {
+    return;
+  }
+
+  if (getSystemFlags(message)?.context?.target?.token) {
     return;
   }
 
@@ -292,29 +328,49 @@ async function addApplyAfflictionToSelectedButton(message, htmlElement) {
   try {
     item = await fromUuid(itemUuid);
   } catch (error) {
-    return;
+    // ignore — will try fallbacks below
+  }
+
+  // Fallback to embedded spell data from casting flags (e.g. consumed scrolls/wands)
+  if (!item) {
+    const embedded = getSystemFlags(message)?.casting?.embeddedSpell;
+    if (embedded?.system) {
+      item = embedded;
+    }
+  }
+
+  // Fallback: build synthetic item from message content and origin rollOptions
+  // Handles item activations where the item can't be resolved and no embedded spell exists
+  if (!item) {
+    item = buildSyntheticItemFromMessage(message);
   }
 
   if (!item) return;
 
-  const traits = item.system?.traits?.value || [];
-  if (!traits.includes('poison') && !traits.includes('disease') && !traits.includes('curse')) {
+  let afflictionData = await AfflictionItemResolver.resolveFromItem(item);
+
+  // If item-based parsing failed, try parsing from message content directly
+  if ((!afflictionData || shouldSkipPromptAffliction(afflictionData)) && message.content) {
+    const contentItem = buildSyntheticItemFromMessage(message);
+    if (contentItem) {
+      afflictionData = await AfflictionItemResolver.resolveFromItem(contentItem, { originActor: message.actor || item.parent });
+    }
+  }
+
+  if (!afflictionData || shouldSkipPromptAffliction(afflictionData)) {
     return;
   }
 
-  if (message.flags?.pf2e?.context?.target?.token) {
-    return;
+  // Store the origin actor so referenced afflictions can look up items on it later
+  const originActorUuid = getSystemFlags(message)?.origin?.actor || message.actor?.uuid || null;
+  if (originActorUuid) afflictionData.originActorUuid = originActorUuid;
+  if (message.actor?.id || item.parent?.id) {
+    afflictionData.originActorId = message.actor?.id || item.parent?.id;
   }
+  AfflictionService.applyOriginActorMetadata(afflictionData, message.actor || item.parent);
 
-  const afflictionData = AfflictionParser.parseFromItem(item);
-  if (!afflictionData || shouldSkipAffliction(afflictionData)) {
-    return;
-  }
-
-  if (!afflictionData.dc) {
-    const dcMatch = message.content?.match(/data-dc="(\d+)"/);
-    if (dcMatch) afflictionData.dc = parseInt(dcMatch[1]);
-  }
+  // Spell/action chat cards carry computed DCs after elite/weak and spellcasting adjustments.
+  applyMessageAfflictionContext(afflictionData, message);
 
   applyAddendumModifications(afflictionData, message.content);
 
@@ -368,11 +424,8 @@ async function addAfflictionDragSupport(message, htmlElement) {
   const item = message.getAssociatedItem?.();
   if (!item) return;
 
-  const traits = item.system?.traits?.value || [];
-  if (!traits.includes('poison') && !traits.includes('disease') && !traits.includes('curse')) return;
-
-  const afflictionData = AfflictionParser.parseFromItem(item);
-  if (!afflictionData) return;
+  const afflictionData = await AfflictionItemResolver.resolveFromItem(item);
+  if (!afflictionData || shouldSkipPromptAffliction(afflictionData)) return;
 
   htmlElement.dataset.afflictionDragEnabled = 'true';
 
@@ -406,4 +459,46 @@ async function addAfflictionDragSupport(message, htmlElement) {
 
   htmlElement.addEventListener('dragstart', onDragStart);
   htmlElement.addEventListener('dragend', onDragEnd);
+}
+
+/**
+ * Build a synthetic item-like object from message content and origin rollOptions.
+ * Used as a fallback when the actual item can't be resolved (consumed scrolls/wands,
+ * item activations without embedded spell data).
+ */
+function buildSyntheticItemFromMessage(message) {
+  const content = message.content;
+  if (!content) return null;
+
+  const rollOptions = getSystemFlags(message)?.origin?.rollOptions || [];
+  let traits = rollOptions
+    .filter(o => o.startsWith('origin:item:trait:'))
+    .map(o => o.replace('origin:item:trait:', ''));
+
+  if (!traits.includes('poison') && !traits.includes('disease') && !traits.includes('curse')) {
+    const traitMatches = [...content.matchAll(/data-trait=["']([^"']+)["']/gi)].map(match => match[1]);
+    traits = [...new Set(traitMatches)];
+  }
+
+  if (!traits.includes('poison') && !traits.includes('disease') && !traits.includes('curse')) {
+    traits = AfflictionParser.extractReferencedAfflictions(content).length > 0 ? ['curse'] : traits;
+  }
+
+  if (!traits.includes('poison') && !traits.includes('disease') && !traits.includes('curse')) {
+    return null;
+  }
+
+  // Extract name from the card header: <h3>Spider Sting <span ...>2</span></h3>
+  const nameMatch = content.match(/<h3>([^<]+?)(?:\s*<span[^>]*>[^<]*<\/span>)?\s*<\/h3>/);
+
+  return {
+    name: nameMatch ? nameMatch[1].trim() : 'Unknown',
+    uuid: getSystemFlags(message)?.origin?.uuid,
+    system: {
+      traits: { value: traits },
+      description: { value: content },
+      level: { value: 0 },
+      defense: { save: {} }
+    }
+  };
 }
