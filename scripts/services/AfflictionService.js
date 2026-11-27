@@ -244,8 +244,8 @@ export class AfflictionService {
 
     if (degree === DEGREE_OF_SUCCESS.SUCCESS || degree === DEGREE_OF_SUCCESS.CRITICAL_SUCCESS) {
       // Pernicious Poison: on success (not crit success), deal flat poison damage = poison level
-      if (degree === DEGREE_OF_SUCCESS.SUCCESS && affliction.perniciousPoisonLevel > 0 && token) {
-        await AfflictionChatService.promptPerniciousPoisonDamage(token, affliction);
+      if (degree === DEGREE_OF_SUCCESS.SUCCESS && affliction.perniciousPoisonLevel > 0 && actor) {
+        await AfflictionChatService.promptPerniciousPoisonDamage(token, affliction, actor);
       }
 
       if (!successStageLimit) {

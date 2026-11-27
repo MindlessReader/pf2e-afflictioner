@@ -376,8 +376,8 @@ export class AfflictionChatService {
     });
   }
 
-  static async promptPerniciousPoisonDamage(token, affliction) {
-    const actor = token?.actor;
+  static async promptPerniciousPoisonDamage(token, affliction, actor = null) {
+    actor = actor || token?.actor;
     if (!actor) return;
     const level = affliction.perniciousPoisonLevel || 0;
     if (!level) return;

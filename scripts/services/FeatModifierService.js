@@ -67,6 +67,17 @@ export class FeatModifierService {
       data.combustiblePoison = true;
     }
 
+    // Covers every delivery, unlike the feat, which is only set up for weapon coatings and injections.
+    if (
+      isPoison &&
+      hasTrait(data, 'infused') &&
+      !(data.perniciousPoisonLevel > 0) &&
+      data.level > 0 &&
+      FeatsService.hasInfusedPerniciousPoison(sourceActor)
+    ) {
+      data.perniciousPoisonLevel = data.level;
+    }
+
     if (data.deliveredByStrike && isPoison) {
       if (hasTrait(data, 'injury') && FeatsService.hasFeat(sourceActor, 'deadly-poison-weapon')) {
         data.dc = this.raiseDC(data.dc, 2, classDC);

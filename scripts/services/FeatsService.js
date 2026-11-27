@@ -5,6 +5,13 @@ function afflictionTraits(affliction) {
 }
 
 const isPoison = affliction => afflictionTraits(affliction).includes('poison');
+
+/**
+ * Roll option a rule element can set to give the actor's infused poisons Pernicious Poison's damage on a
+ * successful initial save, however they are delivered (for example, homebrew items such as Words of Lady Yai):
+ * `{ "key": "RollOption", "domain": "all", "option": "pernicious-poison:infused" }`
+ */
+export const INFUSED_PERNICIOUS_POISON_OPTION = 'pernicious-poison:infused';
 const isDisease = affliction => afflictionTraits(affliction).includes('disease');
 
 // Features with the Fast Recovery stage-reduction pattern, and what they cover.
@@ -67,6 +74,11 @@ export class FeatsService {
   /** Pernicious Poison — Alchemist class feat */
   static hasPerniciousPoison(actor) {
     return this.hasFeat(actor, 'pernicious-poison');
+  }
+
+  /** Whether a rule element gives all of the actor's infused poisons Pernicious Poison's damage. */
+  static hasInfusedPerniciousPoison(actor) {
+    return actor?.rollOptions?.all?.[INFUSED_PERNICIOUS_POISON_OPTION] === true;
   }
 
   /** Sticky Poison — Alchemist class feat */

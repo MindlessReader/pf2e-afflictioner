@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.7.8] - 2026-11-27
+
+### Added
+
+- **Pernicious Poison for all infused poisons**: A `RollOption` rule element with the option `pernicious-poison:infused` (domain `all`) gives every infused poison its actor creates Pernicious Poison's damage: a creature that succeeds, but doesn't critically succeed, at its initial save takes poison damage equal to the poison's level. Unlike the Pernicious Poison feat, which covers weapon coatings and injections, this applies however the poison is delivered, including inhaled and contact poisons and the Apply Affliction buttons. Meant for items such as Words of Lady Yai: `{ "key": "RollOption", "domain": "all", "option": "pernicious-poison:infused" }`.
+
+### Fixed
+
+- **Pernicious Poison off-scene**: The damage prompt is also posted when the target has no token on the current scene.
+
 ## [3.7.7] - 2026-11-15
 
 ### Fixed
