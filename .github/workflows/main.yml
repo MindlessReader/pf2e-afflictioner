@@ -185,7 +185,8 @@ jobs:
   publish-to-foundry:
     runs-on: ubuntu-latest
     needs: [build]
-    if: ${{ always() && (((github.event_name == 'release' && !github.event.release.prerelease) && needs.build.result == 'success') || github.event_name == 'workflow_dispatch') }}
+    # The Foundry package listing belongs to upstream, so forks never publish to it.
+    if: ${{ always() && github.repository == 'roileaf/pf2e-afflictioner' && (((github.event_name == 'release' && !github.event.release.prerelease) && needs.build.result == 'success') || github.event_name == 'workflow_dispatch') }}
     permissions:
       actions: read
       contents: read
