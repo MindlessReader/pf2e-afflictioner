@@ -3,13 +3,16 @@ import {
   doseEffect,
   derivePlan,
   normalizePlan,
+  itemMatchesFormula,
   DOSE_EFFECT,
   LOADOUT_KINDS,
 } from '../scripts/services/PoisonLoadoutService.js';
 import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble } from '../scripts/hooks/poisonLoadout.js';
+import { MagnumOpusService } from '../scripts/services/MagnumOpusService.js';
+import { FeatModifierService } from '../scripts/services/FeatModifierService.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpus } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -295,6 +298,7 @@ describe('plan bookkeeping', () => {
       assignments: [{ uuid: 'a', target: 'pool:x' }],
       doses: [{ target: 'coat:y', uuid: 'a' }, { target: 'coat:y', uuid: 'b' }, { target: 'inject:y', uuid: 'a' }],
       pairs: [{ target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
+      opus: [],
       showCraftedShuriken: false,
     });
   });
@@ -973,5 +977,121 @@ describe('saved plans', () => {
 
     expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', CERULEAN.uuid)).toBe(true);
     expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: CERULEAN.uuid }]);
+  });
+});
+
+describe('Magnum Opus at daily crafting', () => {
+  function opusActor({ points = 3, rollOptions = ['albedo', 'rubedo'] } = {}) {
+    const setup = setupVerana();
+    const { actor } = setup;
+    for (const slug of ['magnum-opus-dedication', 'powerful-alchemy']) actor._items.push(new FakeItem(actor, { type: 'feat', name: slug, system: { slug } }));
+    actor.system.resources = { mythicPoints: { value: points } };
+    actor.level = 20;
+    actor.classDC = { dc: { value: 44 }, modifiers: [{ slug: 'proficiency', modifier: 26 }] };
+    actor.getRollOptions = () => rollOptions;
+    actor.update = jest.fn(async changes => {
+      for (const [path, value] of Object.entries(changes)) setPath(actor, path, value);
+    });
+    game.pf2e = { settings: { variants: { pwol: { enabled: false } } } };
+    return setup;
+  }
+
+  function withCheck(f) {
+    const source = poisonSource(f.item.name);
+    source.system.description = { value: '<p>Saving Throw @Check[fortitude|dc:31]; flat @Check[flat|dc:5]</p>' };
+    return source;
+  }
+
+  afterEach(() => {
+    delete game.pf2e;
+  });
+
+  test('mythic class DC swaps the proficiency for 10 + level', () => {
+    const { actor } = opusActor();
+    expect(MagnumOpusService.mythicClassDC(actor)).toBe(44 - 26 + 30);
+  });
+
+  test('M bakes the mythic DC into the whole batch for one Mythic Point', async () => {
+    const { actor } = opusActor();
+    const stack = addItem(actor, withCheck(MAGE_BANE), 4);
+    await PoisonLoadoutService.savePlan(actor, { opus: [{ uuid: MAGE_BANE.uuid, mythicDC: true }] });
+
+    await PoisonLoadoutService.bakeOpus(actor);
+    await PoisonLoadoutService.bakeOpus(actor);
+
+    expect(stack.flags[MODULE_ID].opus).toEqual({ mythicDC: 48, formulaUuid: MAGE_BANE.uuid });
+    expect(stack.system.description.value).toBe('<p>Saving Throw @Check[fortitude|dc:48]; flat @Check[flat|dc:5]</p>');
+    expect(actor.system.resources.mythicPoints.value).toBe(2);
+    expect(ChatMessage.create).toHaveBeenCalledTimes(1);
+  });
+
+  test('PM splits off one dose with Prima Materia, up to the limit, while points last', async () => {
+    const { actor } = opusActor({ points: 1, rollOptions: [] });
+    addItem(actor, withCheck(MAGE_BANE), 4);
+    addItem(actor, withCheck(CLUBHEAD), 2);
+    await PoisonLoadoutService.savePlan(actor, { opus: [{ uuid: MAGE_BANE.uuid, primaMateria: true }, { uuid: CLUBHEAD.uuid, primaMateria: true }] });
+
+    await PoisonLoadoutService.bakeOpus(actor);
+
+    expect(looseNames(actor)).toEqual(['Clubhead Poison×2', 'Mage Bane×3', 'PF2E_AFFLICTIONER.OPUS.PRIMA_NAME:Mage Bane×1']);
+    expect(actor.system.resources.mythicPoints.value).toBe(0);
+    expect(ui.notifications.warn).toHaveBeenCalledWith(expect.stringContaining('PRIMA_LIMIT'));
+    const dose = actor._items.find(item => item.name.startsWith('PF2E_AFFLICTIONER.OPUS.PRIMA_NAME'));
+    expect(itemMatchesFormula(dose, MAGE_BANE)).toBe(true);
+  });
+
+  test('baked items become afflictions with the mythic DC and stage 0', () => {
+    jest.restoreAllMocks();
+    const item = {
+      flags: { [MODULE_ID]: { opus: { mythicDC: 48, primaMateria: true } } },
+      system: { traits: { otherTags: [] } },
+    };
+    const data = MagnumOpusService.applyToAffliction(item, { dc: 31, stages: [{ number: 1, duration: { value: 1, unit: 'round' } }] });
+    expect(data.dc).toBe(48);
+    expect(data.hasPrimaMateria).toBe(true);
+    expect(data.stageZero.duration).toEqual({ value: 1, unit: 'round' });
+    expect(data.maxDuration).toBeNull();
+  });
+
+  test('items tagged by the homebrew effects count too, and a split copy keeps it as flags', () => {
+    const { actor } = opusActor();
+    const tagged = addItem(actor, { ...withCheck(MAGE_BANE), system: { ...withCheck(MAGE_BANE).system, traits: { value: ['alchemical', 'infused', 'injury', 'poison'], otherTags: ['alchem-mythic-item', 'apr-item'] } } }, 2);
+    tagged.parent = actor;
+
+    expect(MagnumOpusService.applyToAffliction(tagged, { dc: 31, stages: [] })).toMatchObject({ dc: 48, hasPrimaMateria: true });
+    const copy = PoisonLoadoutService._itemSource(tagged, 1);
+    expect(copy.flags[MODULE_ID].opus).toEqual({ mythicDC: 48, primaMateria: true });
+    expect(copy.system.description.value).toContain('dc:48');
+  });
+
+  test('Powerful Alchemy raises an infused alchemical poison to the class DC at exposure', () => {
+    const source = { items: [{ type: 'feat', system: { slug: 'powerful-alchemy' } }], classDC: { dc: { value: 44 } } };
+    const low = FeatModifierService.applyExposureFeats({ name: 'Mage Bane', type: 'poison', traits: ['alchemical', 'infused', 'poison'], dc: 31, stages: [] }, { sourceActor: source });
+    const high = FeatModifierService.applyExposureFeats({ name: 'X', type: 'poison', traits: ['alchemical', 'infused', 'poison'], dc: 48, stages: [] }, { sourceActor: source });
+    const permanent = FeatModifierService.applyExposureFeats({ name: 'Y', type: 'poison', traits: ['alchemical', 'poison'], dc: 26, stages: [] }, { sourceActor: source });
+    expect([low.dc, high.dc, permanent.dc]).toEqual([44, 48, 26]);
+  });
+
+  test('the M and PM toggles sit in the cost column and respect the Prima Materia limit', async () => {
+    const { actor } = opusActor({ rollOptions: [] });
+    for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
+    const root = document.createElement('form');
+    root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
+      <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+        <ol class="directory-list item-list formula-list">${ALL.map(f => `<li class="item formula-item" data-item-uuid="${f.uuid}"><div class="item-name"><h4>${f.item.name}</h4></div><div class="dc"></div><div class="cost"></div><div class="item-controls"></div></li>`).join('')}</ol>
+      </li></ol></div>`;
+
+    await renderAlchemySections(actor, root);
+
+    const toggles = root.querySelector(`li[data-item-uuid="${MAGE_BANE.uuid}"] .cost .afl-opus-toggles`);
+    expect([...toggles.querySelectorAll('.afl-opus')].map(b => b.textContent)).toEqual(['M', 'PM']);
+    expect(await toggleOpus(actor, MAGE_BANE.uuid, 'primaMateria', 1)).toBe(true);
+    expect(await toggleOpus(actor, CLUBHEAD.uuid, 'primaMateria', 1)).toBe(false);
+    expect(await toggleOpus(actor, CLUBHEAD.uuid, 'mythicDC', 1)).toBe(true);
+    expect(PoisonLoadoutService.getPlan(actor).opus).toEqual([
+      { uuid: MAGE_BANE.uuid, mythicDC: false, primaMateria: true },
+      { uuid: CLUBHEAD.uuid, mythicDC: true, primaMateria: false },
+    ]);
+    for (const f of ALL) delete f.item.system.description;
   });
 });

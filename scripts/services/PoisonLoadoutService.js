@@ -1,6 +1,7 @@
 import { MODULE_ID, DEGREE_OF_SUCCESS } from '../constants.js';
 import { AfflictionParser } from './AfflictionParser.js';
 import { WeaponCoatingService } from './WeaponCoatingService.js';
+import { MagnumOpusService, OPUS_FLAG } from './MagnumOpusService.js';
 
 // Poison Loadout: daily-prepared injury poisons are planned onto weapons from the Crafting tab.
 // Each target is a 0-Bulk container on the actor; its contents are the doses on that weapon.
@@ -66,8 +67,13 @@ function sourceIdOf(item) {
   return item?.sourceId ?? item?._stats?.compendiumSource ?? item?.flags?.core?.sourceId ?? null;
 }
 
+function opusOf(item) {
+  return item?.flags?.[MODULE_ID]?.[OPUS_FLAG] ?? {};
+}
+
 export function itemMatchesFormula(item, formula) {
   if (!item || !formula) return false;
+  if (opusOf(item).formulaUuid) return opusOf(item).formulaUuid === formula.uuid;
   const sourceId = sourceIdOf(item);
   if (sourceId && sourceId === formula.uuid) return true;
   return String(item.name).trim().toLowerCase() === String(formula.name).trim().toLowerCase();
@@ -96,8 +102,10 @@ export function doseEffect(kind, retrievable, outcome) {
 //     in several pairs); in a coating section, the save picked for its two doses
 export const SECTION_LIMITS = { coat: 2, inject: 1 };
 
+//   opus: [{ uuid, mythicDC, primaMateria }] - Magnum Opus improvements baked into the
+//     formula's items at daily crafting
 export function emptyPlan() {
-  return { assignments: [], doses: [], pairs: [], showCraftedShuriken: false };
+  return { assignments: [], doses: [], pairs: [], opus: [], showCraftedShuriken: false };
 }
 
 export function targetKind(key) {
@@ -165,7 +173,13 @@ export function normalizePlan(plan) {
     if (same) same.count += count;
     else validPairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType, count });
   }
-  return { assignments, doses, pairs: validPairs, showCraftedShuriken: !!plan.showCraftedShuriken };
+  const opus = [];
+  for (const entry of Array.isArray(plan.opus) ? plan.opus : []) {
+    if (!entry?.uuid || opus.some(o => o.uuid === entry.uuid)) continue;
+    if (!entry.mythicDC && !entry.primaMateria) continue;
+    opus.push({ uuid: entry.uuid, mythicDC: !!entry.mythicDC, primaMateria: !!entry.primaMateria });
+  }
+  return { assignments, doses, pairs: validPairs, opus, showCraftedShuriken: !!plan.showCraftedShuriken };
 }
 
 /**
@@ -418,14 +432,18 @@ export class PoisonLoadoutService {
       const db = b.flags[MODULE_ID][DOUBLE_FLAG];
       return da.key === db.key;
     }
-    return a.name === b.name && !!isTemporary(a) === !!isTemporary(b);
+    const opusA = opusOf(a);
+    const opusB = opusOf(b);
+    return a.name === b.name && !!isTemporary(a) === !!isTemporary(b) &&
+      (opusA.mythicDC || null) === (opusB.mythicDC || null) && !!opusA.primaMateria === !!opusB.primaMateria;
   }
 
   static _itemSource(item, quantity) {
     const source = typeof item.toObject === 'function' ? item.toObject() : clone(item);
     delete source._id;
     source.system = { ...(source.system ?? {}), quantity };
-    return source;
+    // Magnum Opus effects tag one item by id; a split-off copy keeps their result as flags.
+    return item.toObject ? MagnumOpusService.bakeTagsIntoSource(item, source) : source;
   }
 
   /** Put `quantity` doses described by `source` into a container, stacking onto a matching dose. */
@@ -546,6 +564,104 @@ export class PoisonLoadoutService {
     for (const component of double.components ?? []) await this.addDoses(actor, component, count, containerId);
   }
 
+  // ---------- Magnum Opus at daily crafting ----------
+
+  static hasOpus(actor) {
+    return this.getPlan(actor).opus.length > 0;
+  }
+
+  /**
+   * Bake the plan's Magnum Opus toggles into today's crafted items, a Mythic Point each:
+   * Mythic Powerful Alchemy sets the formula's whole batch to the mythic class DC; Prima
+   * Materia goes on one dose, split off and named for it, up to the albedo/rubedo limit.
+   * Items already baked are left alone, so running it again charges nothing.
+   */
+  static async bakeOpus(actor) {
+    const plan = this.getPlan(actor);
+    if (!plan.opus.length) return [];
+    const { poisons } = await this.getPreparedFormulas(actor);
+    const formulas = await this._preparedItemsByUuid(actor);
+    const i = game.i18n;
+    const done = [];
+    let points = MagnumOpusService.mythicPoints(actor);
+    const spend = async () => {
+      if (points < 1) return false;
+      points -= 1;
+      await actor.update({ 'system.resources.mythicPoints.value': points });
+      return true;
+    };
+    const itemsOf = uuid => {
+      const formula = formulas.get(uuid) ?? poisons.find(f => f.uuid === uuid);
+      return (actor.items ?? []).filter(item => isTemporary(item) && !this.isDoublePoisonItem(item) &&
+        item.type !== 'backpack' && itemMatchesFormula(item, formula) && quantityOf(item) > 0);
+    };
+    const mark = async (item, changes) => {
+      const current = opusOf(item);
+      await item.update({ [`flags.${MODULE_ID}.${OPUS_FLAG}`]: { ...current, ...changes } });
+    };
+
+    const mythicDC = MagnumOpusService.mythicClassDC(actor);
+    for (const entry of plan.opus.filter(o => o.mythicDC)) {
+      const items = itemsOf(entry.uuid).filter(item => !opusOf(item).mythicDC);
+      if (!items.length || !Number.isFinite(mythicDC)) continue;
+      if (!(await spend())) {
+        ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.NO_POINTS', { name: items[0].name }));
+        continue;
+      }
+      for (const item of items) {
+        await item.update({ 'system.description.value': MagnumOpusService.rewriteDescriptionDC(item.system?.description?.value, mythicDC) });
+        await mark(item, { mythicDC, formulaUuid: entry.uuid });
+      }
+      done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_MYTHIC', { name: items[0].name, dc: mythicDC }));
+    }
+
+    const limit = MagnumOpusService.primaMateriaLimit(actor);
+    let active = (actor.items ?? []).filter(item => isTemporary(item) && MagnumOpusService.itemOpus(item).primaMateria).length;
+    for (const entry of plan.opus.filter(o => o.primaMateria)) {
+      const items = itemsOf(entry.uuid);
+      if (!items.length || items.some(item => opusOf(item).primaMateria)) continue;
+      if (active >= limit) {
+        ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_LIMIT', { name: items[0].name, limit }));
+        continue;
+      }
+      if (!(await spend())) {
+        ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.NO_POINTS', { name: items[0].name }));
+        continue;
+      }
+      const item = items[0];
+      const name = i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_NAME', { name: item.name });
+      const source = this._itemSource(item, 1);
+      source.name = name;
+      source.flags = { ...(source.flags ?? {}), [MODULE_ID]: { ...(source.flags?.[MODULE_ID] ?? {}), [OPUS_FLAG]: { ...opusOf(item), primaMateria: true, formulaUuid: entry.uuid } } };
+      await this.removeDoses(item, 1);
+      await actor.createEmbeddedDocuments('Item', [source]);
+      active += 1;
+      done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_PRIMA', { name: item.name }));
+    }
+
+    if (done.length) {
+      await ChatMessage.create({
+        content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-flask"></i> ${i.localize('PF2E_AFFLICTIONER.OPUS.TITLE')}</h3><p>${done.join('<br>')}</p><p>${i.format('PF2E_AFFLICTIONER.OPUS.POINTS_LEFT', { count: done.length, left: points })}</p></div>`,
+        speaker: ChatMessage.getSpeaker({ actor }),
+        whisper: [...new Set([...game.users.filter(u => u.isGM).map(u => u.id), game.user.id])],
+      });
+    }
+    return done;
+  }
+
+  /** Every prepared formula's item, poisons or not, by uuid. */
+  static async _preparedItemsByUuid(actor) {
+    const byUuid = new Map();
+    const abilities = Array.from(actor?.crafting?.abilities?.values?.() ?? actor?.crafting?.abilities ?? []);
+    for (const ability of abilities) {
+      if (!ability?.isDailyPrep) continue;
+      for (const formula of await ability.getPreparedCraftingFormulas()) {
+        if (!byUuid.has(formula.uuid)) byUuid.set(formula.uuid, { uuid: formula.uuid, name: formula.item?.name, item: formula.item });
+      }
+    }
+    return byUuid;
+  }
+
   // ---------- reconcile ----------
 
   /**
@@ -640,8 +756,10 @@ export class PoisonLoadoutService {
           continue;
         }
         while (missing > 0) {
-          const [first] = loose(want.a);
-          const second = loose(want.b).find(item => item !== first || quantityOf(item) > 1);
+          // A Prima Materia dose stays single: its stage 0 does not carry into a Double Poison.
+          const pairable = uuid => loose(uuid).filter(item => !opusOf(item).primaMateria && !MagnumOpusService.itemOpus(item).primaMateria);
+          const [first] = pairable(want.a);
+          const second = pairable(want.b).find(item => item !== first || quantityOf(item) > 1);
           if (!first || !second) break;
           await this.createDoubleDose(actor, first, second, want.saveType, container.id, 1);
           missing -= 1;

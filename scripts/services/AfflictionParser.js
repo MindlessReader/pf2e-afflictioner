@@ -1,6 +1,7 @@
 import { PF2E_CONDITIONS, DURATION_MULTIPLIERS } from '../constants.js';
 import { getParserLocale, getEnParserLocale, withLocale } from '../locales/parser-locales.js';
 import { DEFAULT_AFFLICTION_ICON } from '../constants.js';
+import { MagnumOpusService } from './MagnumOpusService.js';
 
 const PAREN_OPEN_MASK = '\uE000';
 const PAREN_CLOSE_MASK = '\uE001';
@@ -39,6 +40,7 @@ export class AfflictionParser {
     if (data) {
       const penalty = this.extractMythicSavePenalty(item?.system?.description?.value);
       if (penalty) data.mythicSavePenalty = penalty;
+      MagnumOpusService.applyToAffliction(item, data);
     }
     return data;
   }

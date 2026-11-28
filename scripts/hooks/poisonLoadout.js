@@ -10,6 +10,7 @@ import {
   SECTION_LIMITS,
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
+import { MagnumOpusService } from '../services/MagnumOpusService.js';
 
 const K = 'PF2E_AFFLICTIONER.LOADOUT';
 const WRAPPED = Symbol.for(`${MODULE_ID}.poisonLoadoutWrapped`);
@@ -60,8 +61,9 @@ export function wrapDailyCrafting() {
   proto.performDailyCrafting = async function (...args) {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
     const result = await perform.apply(this, args);
-    if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.hasPlan(this.actor)) {
+    if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && (PoisonLoadoutService.hasPlan(this.actor) || PoisonLoadoutService.hasOpus(this.actor))) {
       try {
+        await PoisonLoadoutService.bakeOpus(this.actor);
         await PoisonLoadoutService.reconcile(this.actor);
       } catch (error) {
         console.error('PF2e Afflictioner | Poison loadout failed after daily crafting:', error);
@@ -319,6 +321,9 @@ export async function renderAlchemySections(actor, root) {
   const poisonUuids = new Set(poisons.map(f => f.uuid));
   const i = game.i18n;
   if (pendingPair && pendingPair.actor !== actor) pendingPair = null;
+  const opus = MagnumOpusService.hasMagnumOpus(actor)
+    ? { items: await PoisonLoadoutService._preparedItemsByUuid(actor), mythicDC: MagnumOpusService.canMythicDC(actor) ? MagnumOpusService.mythicClassDC(actor) : null, limit: MagnumOpusService.primaMateriaLimit(actor) }
+    : null;
 
   const targetKeys = new Set(targets.map(t => t.key));
   const doses = plan.doses.filter(d => targetKeys.has(d.target) && poisonUuids.has(d.uuid));
@@ -389,11 +394,13 @@ export async function renderAlchemySections(actor, root) {
         element.dataset.aflTarget = key;
         list.appendChild(element);
         decorateRow(actor, element, { key, kind, uuids, plan, poisons, derived, canDouble, doses });
+        if (opus && element.dataset.itemUuid) decorateOpus(element, plan, opus);
       }
     }
     for (const row of emptySlotRows) list.appendChild(row);
 
     for (const select of list.querySelectorAll('[data-afl="coat-save"]')) isolate(select);
+    bindOpusControls(actor, list, opus);
     bindDrop(actor, abilitySlug, list);
     bindRowControls(actor, list, poisons);
   }
@@ -519,6 +526,61 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   button.dataset.tooltip = tooltip;
   button.textContent = '2×';
   controls.prepend(button);
+}
+
+/**
+ * Magnum Opus toggles in the formula row's empty cost column: M crafts the batch at the mythic
+ * class DC, PM gives one dose Prima Materia. Both are baked in at daily crafting.
+ */
+function decorateOpus(row, plan, opus) {
+  const i = game.i18n;
+  const uuid = row.dataset.itemUuid;
+  const item = opus.items.get(uuid)?.item;
+  if (!item) return;
+  const entry = plan.opus.find(o => o.uuid === uuid) ?? {};
+  const buttons = [];
+  if (Number.isFinite(opus.mythicDC) && MagnumOpusService.hasSave(item)) {
+    buttons.push(`<a class="afl-opus${entry.mythicDC ? ' active' : ''}" data-afl="opus" data-opus="mythicDC" data-tooltip="${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_TOOLTIP', { dc: opus.mythicDC }))}">M</a>`);
+  }
+  const traits = item.system?.traits?.value ?? [];
+  if (Array.from(traits).includes('poison')) {
+    const planned = plan.opus.filter(o => o.primaMateria).length;
+    buttons.push(`<a class="afl-opus${entry.primaMateria ? ' active' : ''}" data-afl="opus" data-opus="primaMateria" data-tooltip="${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_TOOLTIP', { planned, limit: opus.limit }))}">PM</a>`);
+  }
+  if (!buttons.length) return;
+  const cost = row.querySelector(':scope > .cost');
+  if (!cost) return;
+  const span = document.createElement('span');
+  span.className = 'afl-opus-toggles';
+  span.innerHTML = buttons.join('');
+  cost.prepend(span);
+}
+
+/** Turn a Magnum Opus toggle on or off for a formula; Prima Materia respects its limit. */
+export async function toggleOpus(actor, uuid, key, limit) {
+  const plan = PoisonLoadoutService.getPlan(actor);
+  let entry = plan.opus.find(o => o.uuid === uuid);
+  if (!entry) plan.opus.push(entry = { uuid, mythicDC: false, primaMateria: false });
+  const on = !entry[key];
+  if (on && key === 'primaMateria' && plan.opus.filter(o => o.primaMateria).length >= limit) {
+    ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.OPUS.PRIMA_PLAN_LIMIT', { limit }));
+    return false;
+  }
+  entry[key] = on;
+  await PoisonLoadoutService.savePlan(actor, plan);
+  return on;
+}
+
+function bindOpusControls(actor, list, opus) {
+  if (!opus) return;
+  for (const button of list.querySelectorAll('[data-afl="opus"]')) {
+    button.addEventListener('click', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const uuid = button.closest('li[data-item-uuid]').dataset.itemUuid;
+      await toggleOpus(actor, uuid, button.dataset.opus, opus.limit);
+    });
+  }
 }
 
 let dragSource = null; // { uuid, from }: the section a row was dragged out of
@@ -743,6 +805,7 @@ function bindEntryControls(actor, controls) {
   controls.querySelector('[data-afl="apply"]')?.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    await PoisonLoadoutService.bakeOpus(actor);
     await PoisonLoadoutService.reconcile(actor);
     ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });

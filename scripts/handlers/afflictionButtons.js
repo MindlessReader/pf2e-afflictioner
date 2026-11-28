@@ -8,31 +8,12 @@ import { getSystemFlags } from '../systemCompat.js';
 import { DEGREE_OF_SUCCESS } from '../constants.js';
 import { RecoveryRestrictionService } from '../services/RecoveryRestrictionService.js';
 import { AfflictionDamageService } from '../services/AfflictionDamageService.js';
+import { MagnumOpusService } from '../services/MagnumOpusService.js';
 
 export function applyAddendumModifications(afflictionData, messageContent) {
   const addendums = AfflictionParser.parseAddendums(messageContent);
 
-  if (addendums.hasPrimaMateria) {
-    afflictionData.hasPrimaMateria = true;
-    afflictionData.maxDuration = null;
-
-    if (afflictionData.stages && afflictionData.stages.length > 0) {
-      const stage1Duration = afflictionData.stages[0].duration
-        ? { ...afflictionData.stages[0].duration }
-        : { value: 1, unit: 'round', isDice: false };
-      afflictionData.stageZero = {
-        number: 0,
-        effects: '',
-        rawText: 'Stage 0 (Prima Materia - no effects)',
-        duration: stage1Duration,
-        damage: [],
-        conditions: [],
-        weakness: [],
-        requiresManualHandling: false,
-        isDead: false,
-      };
-    }
-  }
+  if (addendums.hasPrimaMateria) MagnumOpusService.addPrimaMateria(afflictionData);
 
   if (addendums.mythicDC) {
     const baseDC = afflictionData.dc;

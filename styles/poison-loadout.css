@@ -320,3 +320,32 @@ li.formula-item.afl-double-row .afl-double-mark {
 li.formula-item.afl-double-row .quantity .adjust {
   cursor: pointer;
 }
+
+/* Magnum Opus toggles in a formula row's cost column */
+.afl-opus-toggles {
+  display: inline-flex;
+  gap: 0.2rem;
+  margin-right: 0.3rem;
+}
+
+.afl-opus-toggles .afl-opus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.1rem;
+  height: 0.95rem;
+  padding: 0 0.15rem;
+  box-sizing: border-box;
+  border: 1px solid #8b7f78;
+  border-radius: 3px;
+  font: 600 var(--font-size-10, 10px) / 1 var(--sans-serif, sans-serif);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.afl-opus-toggles .afl-opus.active {
+  background: var(--color-pf-secondary, #171f69);
+  border-color: var(--color-pf-secondary, #171f69);
+  color: #fff;
+  opacity: 1;
+}

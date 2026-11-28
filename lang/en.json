@@ -745,6 +745,18 @@
       "DOUBLE_ROW": "{first} + {second}",
       "DOUBLE_REMOVE": "Give these doses back to their poisons",
       "NO_DOSE_TO_PAIR": "No dose of {name} is left to put in a Double Poison."
+    },
+    "OPUS": {
+      "TITLE": "Magnum Opus",
+      "MYTHIC_TOOLTIP": "Mythic Powerful Alchemy: craft this batch with your class DC at mythic proficiency (DC {dc}). Costs 1 Mythic Point at daily crafting.",
+      "PRIMA_TOOLTIP": "Apply Prima Materia to one dose: stage 0 with stage 1's duration and no effects, and no maximum duration. Costs 1 Mythic Point at daily crafting. {planned} of {limit} planned.",
+      "PRIMA_PLAN_LIMIT": "Prima Materia can be on {limit} item(s) at a time.",
+      "PRIMA_LIMIT": "{name}: Prima Materia is already on {limit} item(s).",
+      "PRIMA_NAME": "{name} (Prima Materia)",
+      "NO_POINTS": "{name}: no Mythic Point left to spend.",
+      "BAKED_MYTHIC": "{name}: crafted at DC {dc} (mythic proficiency).",
+      "BAKED_PRIMA": "{name}: one dose given Prima Materia.",
+      "POINTS_LEFT": "{count} Mythic Point(s) spent, {left} left."
     }
   }
 }
