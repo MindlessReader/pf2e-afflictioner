@@ -344,11 +344,17 @@ export async function renderAlchemySections(actor, root) {
 
   const targetKeys = new Set(targets.map(t => t.key));
   const doses = plan.doses.filter(d => targetKeys.has(d.target) && poisonUuids.has(d.uuid));
-  const quantityOf = uuid => poisons.find(f => f.uuid === uuid)?.quantity ?? 0;
-  // A stack whose every dose is in coating/injection sections moves there whole.
+  // The whole batch, mythic doses included: splitting some off never empties a stack.
+  const batchOf = uuid => {
+    const formula = poisons.find(f => f.uuid === uuid);
+    return (formula?.quantity ?? 0) + (formula?.mythicSplit ?? 0);
+  };
+  // A stack in no shuriken section whose every dose is in coating/injection sections moves
+  // there whole; a stack in a shuriken section stays there, even with no dose left.
   const movedTo = uuid => {
+    if (plan.assignments.some(a => a.uuid === uuid && targetKeys.has(a.target))) return null;
     const own = doses.filter(d => d.uuid === uuid);
-    return own.length && quantityOf(uuid) <= own.length ? own[0].target : null;
+    return own.length && batchOf(uuid) <= own.length ? own[0].target : null;
   };
   const sectionOf = uuid => {
     const moved = movedTo(uuid);

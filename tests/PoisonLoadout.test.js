@@ -1178,6 +1178,27 @@ describe('Magnum Opus at daily crafting', () => {
     expect(mythicRow.previousElementSibling.dataset.itemUuid).toBe(CLUBHEAD.uuid);
     for (const f of ALL) delete f.item.system.description;
   });
+  test('a shuriken stack stays in its section when its last regular dose is on the needle', async () => {
+    const { actor } = opusActor();
+    for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [{ uuid: CLUBHEAD.uuid, target: 'pool:shuriken' }],
+      doses: [{ target: 'coat:needle', uuid: CLUBHEAD.uuid }],
+    });
+    await toggleMythic(actor, CLUBHEAD.uuid, 2);
+    const root = document.createElement('form');
+    root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
+      <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+        <ol class="directory-list item-list formula-list">${ALL.map(f => `<li class="item formula-item" data-item-uuid="${f.uuid}"><div class="item-name"><h4>${f.item.name}</h4></div><div class="dc"></div><div class="cost"></div><div class="item-controls"></div></li>`).join('')}</ol>
+      </li></ol></div>`;
+
+    await renderAlchemySections(actor, root);
+
+    expect(root.querySelector(`li[data-item-uuid="${CLUBHEAD.uuid}"]`).dataset.aflTarget).toBe('pool:shuriken');
+    expect(root.querySelector(`li[data-afl-variant-uuid="${CLUBHEAD.uuid}#mythic"]`).dataset.aflTarget).toBe('pool:shuriken');
+    expect(root.querySelector(`li[data-afl-dose-uuid="${CLUBHEAD.uuid}"]`).dataset.aflTarget).toBe('coat:needle');
+    for (const f of ALL) delete f.item.system.description;
+  });
 });
 
 describe('daily crafting in one batch', () => {
