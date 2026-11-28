@@ -1172,6 +1172,11 @@ describe('Magnum Opus at daily crafting', () => {
 
     expect(looseNames(actor)).toEqual(['Clubhead Poison×2', 'Mage Bane×3', 'PF2E_AFFLICTIONER.OPUS.PRIMA_NAME:Mage Bane×1']);
     expect(actor.system.resources.mythicPoints.value).toBe(0);
+    // The spent point stays out of the maximum, as an effect the player removes.
+    const lowered = actor._items.filter(item => item.type === 'effect');
+    expect(lowered.map(item => [item.name, item.system.rules, item.system.duration.unit])).toEqual([
+      ['PF2E_AFFLICTIONER.OPUS.PRIMA_POINT_EFFECT:Mage Bane', [{ key: 'ActiveEffectLike', mode: 'add', path: 'system.resources.mythicPoints.max', value: -1 }], 'unlimited'],
+    ]);
     expect(ui.notifications.warn).toHaveBeenCalledWith(expect.stringContaining('PRIMA_LIMIT'));
     const dose = actor._items.find(item => item.name.startsWith('PF2E_AFFLICTIONER.OPUS.PRIMA_NAME'));
     expect(itemMatchesFormula(dose, MAGE_BANE)).toBe(true);

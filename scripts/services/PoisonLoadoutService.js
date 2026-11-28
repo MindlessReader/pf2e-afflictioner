@@ -1009,6 +1009,9 @@ export class PoisonLoadoutService {
       if (!traitsOf(item).includes('poison')) await NihilExtraneumService.addPrimaMateriaEffect(actor, source);
       await this.removeDoses(item, 1);
       await this._create(actor, source);
+      // Its Mythic Point can't be regained while the item lasts: the maximum drops by 1, for as
+      // long as the player keeps the effect.
+      await this._create(actor, this._primaMateriaPointEffect(item.name, source.img));
       active += 1;
       done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_PRIMA', { name: item.name }));
     }
@@ -1024,6 +1027,22 @@ export class PoisonLoadoutService {
     return done;
   }
 
+  /** The effect lowering the maximum Mythic Points by the one spent on a Prima Materia item. */
+  static _primaMateriaPointEffect(itemName, img) {
+    const i = game.i18n;
+    return {
+      type: 'effect',
+      name: i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_POINT_EFFECT', { name: itemName }),
+      img: img ?? 'icons/svg/aura.svg',
+      system: {
+        description: { value: `<p>${i.localize('PF2E_AFFLICTIONER.OPUS.PRIMA_POINT_DESCRIPTION')}</p>` },
+        rules: [{ key: 'ActiveEffectLike', mode: 'add', path: 'system.resources.mythicPoints.max', value: -1 }],
+        duration: { value: -1, unit: 'unlimited', expiry: null, sustained: false },
+      },
+      flags: { [MODULE_ID]: { primaMateriaPoint: true } },
+    };
+  }
+
   /** Sum up the uses of Sweet Quintessence for the player to apply: damage and Doomed are not applied. */
   static async _postSweetQuintessence(actor, drinks) {
     const i = game.i18n;
@@ -1037,10 +1056,7 @@ export class PoisonLoadoutService {
     }));
     const damage = drinks.reduce((sum, drink) => sum + drink.damage, 0);
     const doomed = drinks.reduce((sum, drink) => sum + drink.doomed, 0);
-    let total = i.format('PF2E_AFFLICTIONER.SWEET.TOTAL', { damage, doomed, dc: MagnumOpusService.classDC(actor) ?? '?' });
-    const current = Number(actor?.system?.attributes?.doomed?.value ?? 0);
-    const cap = NihilExtraneumService.doomedCap(actor);
-    if (doomed && current + doomed > cap && NihilExtraneumService.isProtected(actor)) total += ` ${i.format('PF2E_AFFLICTIONER.SWEET.NIHIL', { cap })}`;
+    const total = i.format('PF2E_AFFLICTIONER.SWEET.TOTAL', { damage, doomed, dc: MagnumOpusService.classDC(actor) ?? '?' });
     await ChatMessage.create({
       content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-droplet"></i> ${i.localize('PF2E_AFFLICTIONER.SWEET.TITLE')}</h3><p>${lines.join('<br>')}</p><p><strong>${total}</strong></p></div>`,
       speaker: ChatMessage.getSpeaker({ actor }),

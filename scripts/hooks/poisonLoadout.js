@@ -17,7 +17,6 @@ import {
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
 import { MagnumOpusService } from '../services/MagnumOpusService.js';
-import { NihilExtraneumService } from '../services/NihilExtraneumService.js';
 
 const K = 'PF2E_AFFLICTIONER.LOADOUT';
 const WRAPPED = Symbol.for(`${MODULE_ID}.poisonLoadoutWrapped`);
@@ -101,14 +100,6 @@ export function wrapDailyCrafting() {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
     const confirmed = !wasComplete && this.actor ? await confirmOpusCost(this.actor, { crafted: false }) : { sweet: 0 };
     if (!confirmed) return null;
-    // Prima Materia from yesterday ends with these daily preparations.
-    if (!wasComplete && this.actor) {
-      try {
-        await NihilExtraneumService.endPrimaMateriaEffects(this.actor);
-      } catch (error) {
-        console.error('PF2e Afflictioner | Ending Prima Materia effects failed:', error);
-      }
-    }
     const result = await perform.apply(this, args);
     if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.needsDailyWork(this.actor)) {
       try {

@@ -47,8 +47,8 @@ export class NihilExtraneumService {
 
   /**
    * Give a Prima Materia item (its source, before it is created) an effect that carries the flag:
-   * a copy of the effect its description links, renamed and lasting until the next daily
-   * preparations, or a new one when it links none. The copy is a world item the description
+   * a copy of the effect its description links, renamed and with no time limit (the player
+   * removes Prima Materia effects), or a new one when it links none. The copy is a world item the description
    * links instead, so applying it from the item card puts the flag on whoever takes it.
    */
   static async addPrimaMateriaEffect(actor, source) {
@@ -86,19 +86,5 @@ export class NihilExtraneumService {
   static async _createWorldItem(data) {
     const cls = globalThis.CONFIG?.Item?.documentClass ?? globalThis.Item;
     return cls?.create ? cls.create(data) : null;
-  }
-
-  /**
-   * Prima Materia lasts until the next daily preparations: the actor's flagged effects end, and
-   * the world copies made for its items go.
-   */
-  static async endPrimaMateriaEffects(actor) {
-    const effects = Array.from(actor?.items ?? []).filter(item => this.isPrimaMateriaEffect(item)).map(item => item.id);
-    if (effects.length) await actor.deleteEmbeddedDocuments('Item', effects);
-    const copies = Array.from(game.items ?? []).filter(item =>
-      item.flags?.[MODULE_ID]?.[PRIMA_EFFECT_FLAG] && item.flags[MODULE_ID].actorId === actor?.id && item.isOwner
-    ).map(item => item.id);
-    const cls = globalThis.CONFIG?.Item?.documentClass ?? globalThis.Item;
-    if (copies.length && cls?.deleteDocuments) await cls.deleteDocuments(copies);
   }
 }
