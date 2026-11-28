@@ -113,8 +113,10 @@ export function normalizePlan(plan) {
     assignments.push({ uuid, target });
   };
   const pairs = [];
-  // Earlier versions kept coating/injection slots and per-assignment partners.
-  for (const slot of Array.isArray(plan.slots) ? plan.slots : []) {
+  // Earlier versions kept coating/injection slots and per-assignment partners; a plan saved
+  // since then has pairs, and its slots are only a leftover of the flag merge.
+  const legacy = !Array.isArray(plan.pairs);
+  for (const slot of legacy && Array.isArray(plan.slots) ? plan.slots : []) {
     add(slot?.a, slot?.target);
     add(slot?.b, slot?.target);
     if (slot?.a && slot?.b && slot.saveType) pairs.push({ target: slot.target, a: slot.a, b: slot.b, saveType: slot.saveType });
@@ -212,7 +214,9 @@ export class PoisonLoadoutService {
   }
 
   static async savePlan(actor, plan) {
-    await actor.setFlag(MODULE_ID, PLAN_FLAG, normalizePlan(plan));
+    // Flag updates merge into the stored object, so the earlier layout's slots key is cleared
+    // explicitly; arrays are replaced whole.
+    await actor.setFlag(MODULE_ID, PLAN_FLAG, { ...normalizePlan(plan), slots: null });
   }
 
   static hasPlan(actor) {

@@ -492,6 +492,10 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid) {
     return false;
   }
   const plan = PoisonLoadoutService.getPlan(actor);
+  // Formulas taken out of Advanced Alchemy keep no place in a section.
+  const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+  const preparedUuids = new Set(poisons.map(f => f.uuid));
+  plan.assignments = plan.assignments.filter(a => preparedUuids.has(a.uuid) || a.uuid === uuid);
   if (plan.assignments.find(a => a.uuid === uuid)?.target === targetKey) return false;
   const limit = targetKey === NOT_APPLIED ? null : SECTION_LIMITS[targetKind(targetKey)];
   if (limit && plan.assignments.filter(a => a.target === targetKey).length >= limit) {

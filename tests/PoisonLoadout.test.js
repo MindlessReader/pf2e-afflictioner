@@ -853,3 +853,38 @@ describe('character sheet', () => {
     expect(document.body.querySelector('.afl-dose-menu')).toBeNull();
   });
 });
+
+describe('saved plans', () => {
+  afterEach(() => {
+    delete global.fromUuid;
+  });
+
+  test('a plan saved in the earlier slot layout can be changed afterwards', async () => {
+    const { actor } = setupVerana();
+    // Foundry merges flag updates, so the old slots key stays unless it is cleared.
+    await actor.setFlag(MODULE_ID, 'poisonLoadout', {
+      assignments: [{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }],
+      slots: [{ target: 'coat:needle', a: CERULEAN.uuid, b: OBLIVION.uuid }],
+    });
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'none', CERULEAN.uuid)).toBe(true);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', OBLIVION.uuid)).toBe(true);
+
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([
+      { uuid: MAGE_BANE.uuid, target: 'pool:shuriken' },
+      { uuid: OBLIVION.uuid, target: 'pool:shuriken' },
+    ]);
+  });
+
+  test('formulas no longer prepared do not fill a section', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [{ uuid: 'Compendium.gone.one', target: 'coat:needle' }, { uuid: 'Compendium.gone.two', target: 'coat:needle' }],
+    });
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', CERULEAN.uuid)).toBe(true);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: CERULEAN.uuid, target: 'coat:needle' }]);
+  });
+});
