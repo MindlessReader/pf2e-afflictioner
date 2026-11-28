@@ -1,7 +1,6 @@
 import { PF2E_CONDITIONS, DURATION_MULTIPLIERS } from '../constants.js';
 import { getParserLocale, getEnParserLocale, withLocale } from '../locales/parser-locales.js';
 import { DEFAULT_AFFLICTION_ICON } from '../constants.js';
-import { MagnumOpusService } from './MagnumOpusService.js';
 
 const PAREN_OPEN_MASK = '\uE000';
 const PAREN_CLOSE_MASK = '\uE001';
@@ -40,7 +39,34 @@ export class AfflictionParser {
     if (data) {
       const penalty = this.extractMythicSavePenalty(item?.system?.description?.value);
       if (penalty) data.mythicSavePenalty = penalty;
-      MagnumOpusService.applyToAffliction(item, data);
+      // Other modules adjust an item's affliction here (pf2e-mythic-homebrew: Magnum Opus).
+      globalThis.Hooks?.callAll?.('pf2e-afflictioner.itemAffliction', item, data);
+    }
+    return data;
+  }
+
+  /**
+   * Give an affliction a stage 0: stage 1's duration and no effects, which saves cannot reduce it
+   * past, and no maximum duration. Its data keeps the hasPrimaMateria name it was first made for.
+   */
+  static addStageZero(data) {
+    data.hasPrimaMateria = true;
+    data.maxDuration = null;
+    if (Array.isArray(data.stages) && data.stages.length > 0) {
+      const stage1Duration = data.stages[0].duration
+        ? { ...data.stages[0].duration }
+        : { value: 1, unit: 'round', isDice: false };
+      data.stageZero = {
+        number: 0,
+        effects: '',
+        rawText: 'Stage 0 (Prima Materia - no effects)',
+        duration: stage1Duration,
+        damage: [],
+        conditions: [],
+        weakness: [],
+        requiresManualHandling: false,
+        isDead: false,
+      };
     }
     return data;
   }
@@ -1007,37 +1033,6 @@ export class AfflictionParser {
     }
 
     return null;
-  }
-
-  static parseAddendums(messageContent) {
-    const result = {
-      hasPrimaMateria: false,
-      mythicDC: null,
-    };
-
-    if (!messageContent) return result;
-
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(messageContent, 'text/html');
-    const addendums = doc.querySelectorAll('.addendum');
-
-    for (const addendum of addendums) {
-      const heading = addendum.querySelector('h4')?.textContent || '';
-
-      if (heading.toLowerCase().includes('prima materia')) {
-        result.hasPrimaMateria = true;
-      }
-
-      if (heading.toLowerCase().includes('mythic powerful alchemy')) {
-        const body = addendum.innerHTML || '';
-        const dcMatch = body.match(/DC\s+(\d+)/i);
-        if (dcMatch) {
-          result.mythicDC = parseInt(dcMatch[1]);
-        }
-      }
-    }
-
-    return result;
   }
 
   static extractRecoveryRestriction(description) {

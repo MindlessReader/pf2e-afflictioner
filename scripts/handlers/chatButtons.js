@@ -31,30 +31,9 @@ export function onRenderChatMessage(message, root) {
   registerApplyWeaponPoisonHandler(root);
   registerApplyWeaponInjectionHandler(root);
   registerPoisonSprayHandler(root);
-  registerSweetQuintessenceDoomedHandler(root, message);
 
   injectCoatWeaponButton(message, root);
   scheduleChatLayoutDiagnostics(message, root);
-}
-
-/** Sweet Quintessence card: raise the drinker's Doomed by the total, once per card. */
-function registerSweetQuintessenceDoomedHandler(root, message) {
-  for (const btn of root.querySelectorAll('[data-afl-sweet-doomed]')) {
-    if (message?.flags?.[MODULE_ID]?.sweetDoomedApplied) {
-      btn.disabled = true;
-      continue;
-    }
-    btn.addEventListener('click', async () => {
-      const actor = await fromUuid(btn.dataset.actorUuid);
-      if (!actor?.isOwner) {
-        ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.SWEET.NOT_OWNER'));
-        return;
-      }
-      btn.disabled = true;
-      await actor.increaseCondition('doomed', { value: Number(btn.dataset.aflSweetDoomed) || 1 });
-      if (message?.isOwner) await message.setFlag(MODULE_ID, 'sweetDoomedApplied', true);
-    });
-  }
 }
 
 function scheduleChatLayoutDiagnostics(message, root) {

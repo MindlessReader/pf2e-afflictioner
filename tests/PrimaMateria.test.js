@@ -79,16 +79,6 @@ describe('Prima Materia and Mythic Powerful Alchemy (Magnum Opus homebrew)', () 
     delete global.Hooks;
   });
 
-  test('parses Prima Materia and the Mythic Powerful Alchemy DC from item card addendums', async () => {
-    const { AfflictionParser } = await import('../scripts/services/AfflictionParser.js');
-    const html = `
-      <div class="addendum"><h4>Prima Materia</h4><p>...</p></div>
-      <div class="addendum"><h4>Mythic Powerful Alchemy</h4><p>The DC is DC 41.</p></div>`;
-
-    expect(AfflictionParser.parseAddendums(html)).toEqual({ hasPrimaMateria: true, mythicDC: 41 });
-    expect(AfflictionParser.parseAddendums('<p>No addendums</p>')).toEqual({ hasPrimaMateria: false, mythicDC: null });
-  });
-
   test('stage 0 uses the Prima Materia stage data', async () => {
     const { AfflictionManager } = await setup(buildAffliction(0));
 

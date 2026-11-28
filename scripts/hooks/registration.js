@@ -8,7 +8,6 @@ import { onRenderChatMessage } from '../handlers/chatButtons.js';
 import { onPreUpdateItem } from './conditions.js';
 import { onGetSceneControlButtons, onRenderSceneControls, onUpdateToken, onControlToken } from './tokenTools.js';
 import { registerPoisonLoadoutHooks } from './poisonLoadout.js';
-import { registerNihilExtraneumHooks } from './nihilExtraneum.js';
 
 export function registerAfflictionHooks() {
   Hooks.on('pf2e.rollDamage', onDamageRoll);
@@ -30,7 +29,6 @@ export function registerAfflictionHooks() {
   Hooks.on('updateToken', onUpdateToken);
   Hooks.on('controlToken', onControlToken);
   registerPoisonLoadoutHooks();
-  registerNihilExtraneumHooks();
 
   console.log('PF2e Afflictioner | Hooks registered');
 }

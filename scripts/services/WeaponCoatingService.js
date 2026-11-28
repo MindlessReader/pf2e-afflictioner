@@ -4,7 +4,6 @@ import * as WeaponCoatingStore from '../stores/WeaponCoatingStore.js';
 import { VishkanyaService } from './VishkanyaService.js';
 import { FeatsService } from './FeatsService.js';
 import { AfflictionService } from './AfflictionService.js';
-import { MagnumOpusService } from './MagnumOpusService.js';
 
 const K = 'PF2E_AFFLICTIONER.WEAPON_COATING';
 const INJECTION_RESERVOIR_SLUG = 'injection-reservoir';
@@ -1128,7 +1127,7 @@ export class WeaponCoatingService {
     const second = JSON.parse(JSON.stringify(secondPoison));
     const stageCount = Math.min(first.stages?.length || 0, second.stages?.length || 0);
     const traits = Array.from(new Set([...(first.traits || []), ...(second.traits || []), 'poison']));
-    // Prima Materia's stage 0 (and no maximum duration) only when both poisons have it, then
+    // A stage 0 (Prima Materia's, with no maximum duration) only when both poisons have it, then
     // with the merged stage 1's duration; the first poison's own stays behind.
     const prima = !!first.hasPrimaMateria && !!second.hasPrimaMateria;
     delete first.hasPrimaMateria;
@@ -1166,7 +1165,7 @@ export class WeaponCoatingService {
         },
       ],
     };
-    return prima ? MagnumOpusService.addPrimaMateria(double) : double;
+    return prima ? AfflictionParser.addStageZero(double) : double;
   }
 
   static _mergeDoublePoisonStage(firstStage, secondStage, number, firstPoisonName, secondPoisonName) {

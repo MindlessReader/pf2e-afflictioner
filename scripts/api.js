@@ -5,8 +5,44 @@ import { AfflictionParser } from './services/AfflictionParser.js';
 import { AfflictionManager } from './managers/AfflictionManager.js';
 import { VisualService } from './services/VisualService.js';
 import { AddictionService } from './services/AddictionService.js';
+import { PoisonLoadoutService, itemMatchesFormula, raiseSaveDC, FORMULA_FLAG } from './services/PoisonLoadoutService.js';
+import { LoadoutExtensions, baseUuidOf, doseKindOf } from './services/LoadoutExtensions.js';
+import { retypeDoses } from './hooks/poisonLoadout.js';
+
+/**
+ * The poison loadout's extension points and the pieces of it other modules build on
+ * (pf2e-mythic-homebrew's Magnum Opus); see services/LoadoutExtensions.js for the contracts.
+ * Item writes made inside a daily crafting step's `after` go into the loadout's batched write.
+ */
+const loadout = Object.freeze({
+  registerDoseKinds: provider => LoadoutExtensions.registerDoseKinds(provider),
+  registerDailyStep: step => LoadoutExtensions.registerDailyStep(step),
+  baseUuidOf,
+  doseKindOf,
+  itemMatchesFormula,
+  raiseSaveDC,
+  formulaFlag: FORMULA_FLAG,
+  getPlan: actor => PoisonLoadoutService.getPlan(actor),
+  retypeDoses,
+  preparedFormulas: actor => PoisonLoadoutService._preparedItemsByUuid(actor),
+  items: actor => PoisonLoadoutService._items(actor),
+  createItem: (actor, data) => PoisonLoadoutService._create(actor, data),
+  updateActor: (actor, changes) => PoisonLoadoutService._updateActor(actor, changes),
+  itemSource: (item, quantity) => PoisonLoadoutService._itemSource(item, quantity),
+  addDoses: (actor, source, quantity, containerId = null) => PoisonLoadoutService.addDoses(actor, source, quantity, containerId),
+  removeDoses: (item, quantity) => PoisonLoadoutService.removeDoses(item, quantity),
+  isDoublePoisonItem: item => PoisonLoadoutService.isDoublePoisonItem(item),
+  isTemporary: item => !!(item?.system?.temporary || item?.isTemporary),
+});
 
 export class Pf2eAfflictionerApi {
+  static loadout = loadout;
+
+  /** Give an affliction a stage 0 (Prima Materia's): see AfflictionParser.addStageZero. */
+  static addStageZero(data) {
+    return AfflictionParser.addStageZero(data);
+  }
+
   /** Record drug use; prompt the addiction save without consuming inventory. */
   static async takeDrug(token, drugName, dc, actor = null) {
     return AfflictionService.promptInitialSave(token, AddictionService.createDefinition(drugName, dc), actor);
@@ -82,13 +118,11 @@ export class Pf2eAfflictionerApi {
 
   /** Thrower's Bandolier activation: thrown loadout shuriken return, misses still coated. */
   static async retrieveThrownWeapons(actor) {
-    const { PoisonLoadoutService } = await import('./services/PoisonLoadoutService.js');
     return PoisonLoadoutService.retrieveThrown(actor);
   }
 
   /** Re-sort today's poisons into the loadout containers by the actor's plan. */
   static async applyPoisonLoadout(actor) {
-    const { PoisonLoadoutService } = await import('./services/PoisonLoadoutService.js');
     return PoisonLoadoutService.prepareDaily(actor);
   }
 }

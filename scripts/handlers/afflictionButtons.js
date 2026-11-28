@@ -8,26 +8,10 @@ import { getSystemFlags } from '../systemCompat.js';
 import { DEGREE_OF_SUCCESS } from '../constants.js';
 import { RecoveryRestrictionService } from '../services/RecoveryRestrictionService.js';
 import { AfflictionDamageService } from '../services/AfflictionDamageService.js';
-import { MagnumOpusService } from '../services/MagnumOpusService.js';
 
+/** Let other modules adjust an affliction from what its item card says (pf2e-mythic-homebrew: Magnum Opus notes). */
 export function applyAddendumModifications(afflictionData, messageContent) {
-  const addendums = AfflictionParser.parseAddendums(messageContent);
-
-  if (addendums.hasPrimaMateria) MagnumOpusService.addPrimaMateria(afflictionData);
-
-  // The note's inline check shows the class DC, which only has the mythic +5 while the effect's
-  // toggle is on; the item's own mythic DC (MagnumOpusService) may already be higher.
-  if (addendums.mythicDC && !(afflictionData.dc >= addendums.mythicDC)) {
-    const baseDC = afflictionData.dc;
-    afflictionData.dc = addendums.mythicDC;
-    ui.notifications.info(
-      game.i18n.format('PF2E_AFFLICTIONER.NOTIFICATIONS.MYTHIC_DC_APPLIED', {
-        dc: addendums.mythicDC,
-        baseDC,
-        afflictionName: afflictionData.name,
-      })
-    );
-  }
+  if (messageContent) globalThis.Hooks?.callAll?.('pf2e-afflictioner.itemCardAffliction', messageContent, afflictionData);
 }
 
 function findItemCardContent(itemUuid) {

@@ -60,16 +60,6 @@ export class FeatModifierService {
     const isAlchemicalPoison = isPoison && hasTrait(data, 'alchemical');
     const classDC = this.getClassDC(sourceActor);
 
-    // Powerful Alchemy: infused alchemical items use the alchemist's class DC when it is higher
-    // (Duct Tape only rewrites items it made itself; Advanced Alchemy's come from PF2e).
-    if (
-      hasTrait(data, 'infused') && hasTrait(data, 'alchemical') &&
-      classDC !== null && !(data.dc >= classDC) &&
-      FeatsService.hasFeat(sourceActor, 'powerful-alchemy')
-    ) {
-      data.dc = classDC;
-    }
-
     if (isAlchemicalPoison && FeatsService.hasFeat(sourceActor, 'potent-poisoner')) {
       data.dc = this.raiseDC(data.dc, 4, classDC);
     }

@@ -309,7 +309,6 @@
       "CAN_COUNTERACT_RANGE": "Can counteract up to rank {maxRank} — affliction rank {afflictionRank} is within range.",
       "CANNOT_COUNTERACT_RANK": "Can counteract up to rank {maxRank}, but affliction is rank {afflictionRank}.",
       "NO_STAGES_DEFINED": "Affliction {name} has no stages defined",
-      "MYTHIC_DC_APPLIED": "Using Mythic DC {dc} for {afflictionName} (base DC {baseDC})",
       "STAGE_ZERO": "{tokenName} is at Stage 0 of {afflictionName} — no active effects",
       "REFERENCED_NO_DC": "Referenced affliction \"{name}\" (from {parentName}) has no DC — cannot prompt save",
       "REFERENCED_RESISTED": "{tokenName} resisted {afflictionName}",
@@ -741,52 +740,11 @@
       "X2_PAIR_WITH": "Pair with {poisonName}",
       "SECTION_FULL": "That section holds {count} poison(s); move one out first.",
       "SAME_POISON": "A Double Poison needs two different poisons; a mythic dose is still the same poison.",
-      "PRIMA_BOTH": "Prima Materia's stage 0 carries into a Double Poison only when both poisons have it.",
       "NO_DOSE_LEFT": "{name} has no dose left for this section; raise its quantity first.",
       "REMOVE_DOSE": "Give this dose back to its stack",
       "DOUBLE_ROW": "{first} + {second}",
       "DOUBLE_REMOVE": "Give these doses back to their poisons",
       "NO_DOSE_TO_PAIR": "No dose of {name} is left to put in a Double Poison."
-    },
-    "OPUS": {
-      "TITLE": "Magnum Opus",
-      "MYTHIC_TOOLTIP": "Mythic Powerful Alchemy: make one of these doses mythic, at your class DC with mythic proficiency, class DC + 5 (DC {dc}). It stays in this section. Costs 1 Mythic Point at daily crafting.",
-      "MYTHIC_BACK_TOOLTIP": "Make one of these doses regular again. It stays in this section.",
-      "MYTHIC_NAME": "{name} (Mythic)",
-      "PRIMA_TOOLTIP": "Apply Prima Materia to one of these doses: stage 0 with stage 1's duration and no effects, and no maximum duration. It stays in this section. Costs 1 Mythic Point at daily crafting. {planned} of {limit} planned.",
-      "PRIMA_PLAN_LIMIT": "Prima Materia can be on {limit} item(s) at a time.",
-      "PRIMA_LIMIT": "{name}: Prima Materia is already on {limit} item(s).",
-      "PRIMA_NAME": "{name} (Prima Materia)",
-      "NO_POINTS": "{name}: no Mythic Point left to spend.",
-      "BAKED_MYTHIC": "{name}: {count} dose(s) crafted at DC {dc} (mythic proficiency).",
-      "BAKED_PRIMA": "{name}: one dose given Prima Materia.",
-      "POINTS_LEFT": "{count} Mythic Point(s) spent, {left} left.",
-      "COST_CONFIRM": "This spends {total} Mythic Point(s): {mythic} mythic dose(s) and {prima} Prima Materia. You have {points}.",
-      "COST_SHORT": "That is {short} more than you have: the doses past your points are crafted without Magnum Opus.",
-      "PRIMA_TAKEN": "Prima Materia is already planned on another dose of this poison.",
-      "MYTHIC_DOUBLE_TOOLTIP": "Mythic Powerful Alchemy on both poisons of this Double Poison, at your class DC with mythic proficiency (DC {dc}). Costs 2 Mythic Points at daily crafting.",
-      "MYTHIC_DOUBLE_BACK": "Make both poisons of this Double Poison regular again.",
-      "PRIMA_DOUBLE_TOOLTIP": "Prima Materia on both poisons of this Double Poison, so it gets stage 0 with stage 1's duration and no maximum duration. Costs 2 Mythic Points at daily crafting. {planned} of {limit} planned.",
-      "PRIMA_POINT_EFFECT": "Effect: Apply Prima Materia ({name})",
-      "PRIMA_POINT_DESCRIPTION": "The Mythic Point spent on Apply Prima Materia can't be regained while the item lasts: your maximum Mythic Points are 1 lower. Remove this effect when the item ends."
-    },
-    "NIHIL": {
-      "DOOMED_CAPPED": "Nihil Extraneum: {name}'s Doomed stays at {cap}, below the value that would kill.",
-      "DYING_CAPPED": "Nihil Extraneum: {name}'s Dying stays at {cap}, below the value that would kill.",
-      "KNOCKED_OUT": "Nihil Extraneum: Dying would kill {name}, so instead {name} is unconscious at 0 Hit Points, without Dying.",
-      "DEATH_PREVENTED": "Nihil Extraneum: {name} can't die while holding a philosopher's stone or under a Prima Materia effect.",
-      "PRIMA_EFFECT_NAME": "Effect: Prima Materia ({name})",
-      "PRIMA_EFFECT_DESCRIPTION": "You are under the effect of an item enhanced by Apply Prima Materia."
-    },
-    "SWEET": {
-      "TITLE": "Sweet Quintessence",
-      "CONFIRM": "Sweet Quintessence covers the {short} missing: you drink philosopher's quintessence {uses} time(s), each a Fortitude save against your class DC {dc} for 8d8 spirit damage (basic save) and Doomed +1 on a failure. The saves are rolled for you and summed up in chat; apply the damage and Doomed yourself.",
-      "NO_POINT": "Sweet Quintessence needs a Mythic Point to start with, and you have none.",
-      "LINE": "{n}. Fortitude {save}, {result}: {damage} spirit damage (rolled {rolled})",
-      "TOTAL": "Total: {damage} spirit damage and Doomed +{doomed} (DC {dc}).",
-      "DAMAGE_LINK": "{damage} spirit damage",
-      "APPLY_DOOMED": "Apply Doomed +{doomed}",
-      "NOT_OWNER": "Only the owner of the character who drank it can apply its Doomed."
     }
   }
 }
