@@ -735,13 +735,15 @@
       "HINT_COAT_ONE": "add a 2nd poison for a Double Poison",
       "HINT_INJECT": "1 poison",
       "DOUBLE_POISON": "Double Poison",
-      "X2_TOOLTIP": "Double Poison: click this, then the poison to pair it with",
-      "X2_SPLIT": "Double Poison: click to split the pair",
+      "X2_TOOLTIP": "Double Poison: click this, then the poison to pair one dose of each with",
       "X2_CANCEL": "Picked for a Double Poison: click again or press Esc to cancel",
       "X2_PAIR_WITH": "Pair with {poisonName}",
       "SECTION_FULL": "That section holds {count} poison(s); move one out first.",
       "NO_DOSE_LEFT": "{name} has no dose left for this section; raise its quantity first.",
-      "REMOVE_DOSE": "Give this dose back to its stack"
+      "REMOVE_DOSE": "Give this dose back to its stack",
+      "DOUBLE_ROW": "{first} + {second}",
+      "DOUBLE_REMOVE": "Give these doses back to their poisons",
+      "NO_DOSE_TO_PAIR": "No dose of {name} is left to put in a Double Poison."
     }
   }
 }

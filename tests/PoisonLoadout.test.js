@@ -9,7 +9,7 @@ import {
 import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -222,7 +222,7 @@ const fullPlan = {
     { target: 'coat:needle', uuid: OBLIVION.uuid },
     { target: 'inject:needle', uuid: SLOUGHING.uuid },
   ],
-  pairs: [{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude' }],
+  pairs: [{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude', count: 2 }],
 };
 
 async function loadedVerana() {
@@ -308,7 +308,7 @@ describe('plan bookkeeping', () => {
     expect(plan.doses).toEqual([{ target: 'coat:n', uuid: 'ce' }, { target: 'coat:n', uuid: 'ob' }, { target: 'inject:n', uuid: 'sl' }]);
     expect(plan.pairs).toEqual([
       { target: 'coat:n', a: 'ce', b: 'ob', saveType: 'will' },
-      { target: 'pool:s', a: 'mb', b: 'cl', saveType: 'reflex' },
+      { target: 'pool:s', a: 'mb', b: 'cl', saveType: 'reflex', count: 1 },
     ]);
   });
 
@@ -677,8 +677,9 @@ describe('character sheet', () => {
       '# inject:needle',
       'Sloughing Toxin @ inject:needle',
       '# pool:shuriken',
-      'Mage Bane @ pool:shuriken',
       'Clubhead Poison @ pool:shuriken',
+      'Mage Bane @ pool:shuriken',
+      'PF2E_AFFLICTIONER.LOADOUT.DOUBLE_ROW:Mage Bane,Clubhead Poison @ pool:shuriken',
       'empty slot',
     ]);
     expect(root.querySelector('li.crafting-entry').style.getPropertyValue('--controls-width')).toBe('4.5rem');
@@ -698,7 +699,7 @@ describe('character sheet', () => {
     expect(dose.draggable).toBe(true);
   });
 
-  test('rows get brackets, dose notes and 2× buttons in the empty PF2e columns', async () => {
+  test('stacks show what Double Poisons leave, double rows show their count, 2× only where a dose is left', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, fullPlan);
     const root = sheetRoot(ALL);
@@ -706,10 +707,13 @@ describe('character sheet', () => {
     await renderAlchemySections(actor, root);
 
     const row = f => root.querySelector(`li.formula-item[data-item-uuid="${f.uuid}"]`);
-    expect(row(MAGE_BANE).querySelector('.dc .afl-bracket-top')).not.toBeNull();
-    expect(row(CLUBHEAD).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
-    expect(row(MAGE_BANE).querySelector('.cost').textContent).toBe('PF2E.SavesFortitudeShort ×2');
-    expect(row(MAGE_BANE).querySelector('.item-controls').firstElementChild.className).toBe('afl-x2 afl-x2-paired');
+    expect(row(MAGE_BANE).querySelector('input[data-craft-quantity]').value).toBe('2');
+    expect(row(CLUBHEAD).querySelector('input[data-craft-quantity]').value).toBe('0');
+    const double = root.querySelector('li.afl-double-row');
+    expect(double.querySelector('.afl-dose-qty').textContent).toBe('2');
+    expect(double.querySelector('.cost').textContent.trim()).toBe('PF2E.SavesFortitudeShort');
+    expect(row(MAGE_BANE).querySelector('.afl-x2').className).toBe('afl-x2 afl-x2-idle');
+    expect(row(CLUBHEAD).querySelector('.afl-x2').className).toBe('afl-x2 afl-x2-disabled');
     expect(row(CERULEAN).querySelector('.dc .afl-bracket-top')).not.toBeNull();
     expect(row(OBLIVION).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
     expect(row(CERULEAN).querySelector('[data-afl="remove-dose"]')).not.toBeNull();
@@ -717,7 +721,7 @@ describe('character sheet', () => {
     expect(root.querySelector('.afl-header[data-afl-target="coat:needle"]').textContent).toContain('DOUBLE_POISON');
   });
 
-  test('2× picks a poison, a second 2× pairs it, and 2× on a pair splits it', async () => {
+  test('2× pairs one dose of each, and a poison can be in Double Poisons with different partners', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, {
       assignments: [MAGE_BANE, CLUBHEAD, CERULEAN].map(f => ({ uuid: f.uuid, target: 'pool:shuriken' })),
@@ -732,13 +736,37 @@ describe('character sheet', () => {
     expect(root.querySelector('.afl-header[data-afl-target="pool:shuriken"]').textContent).toContain('HINT_PICK_PARTNER');
 
     expect(await clickDoublePoison(actor, 'pool:shuriken', CERULEAN.uuid, poisons)).toBe('paired');
-    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CERULEAN.uuid, saveType: 'fortitude' }]);
+    expect(await clickDoublePoison(actor, 'pool:shuriken', MAGE_BANE.uuid, poisons)).toBe('picked');
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('paired');
+    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([
+      { target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CERULEAN.uuid, saveType: 'fortitude', count: 1 },
+      { target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude', count: 1 },
+    ]);
+    const derived = derivePlan(PoisonLoadoutService.getPlan(actor), poisons);
+    expect(derived.pools.find(p => p.uuid === MAGE_BANE.uuid).count).toBe(2);
 
-    expect(await clickDoublePoison(actor, 'pool:shuriken', CERULEAN.uuid, poisons)).toBe('split');
-    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([]);
+    // Cerulean has 1 dose and it is used: another pair with it is refused.
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('picked');
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CERULEAN.uuid, poisons)).toBeNull();
+    expect(ui.notifications.warn).toHaveBeenLastCalledWith(expect.stringContaining('NO_DOSE_TO_PAIR'));
+    expect(PoisonLoadoutService.getPlan(actor).pairs).toHaveLength(2);
 
     expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('picked');
     expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('cancelled');
+  });
+
+  test('a double row counts up while doses last, down, and gives its doses back', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+    const pairCount = () => PoisonLoadoutService.getPlan(actor).pairs.find(p => p.target === 'pool:shuriken')?.count ?? 0;
+
+    expect(await adjustDouble(actor, 'pool:shuriken', MAGE_BANE.uuid, CLUBHEAD.uuid, 'fortitude', 1, poisons)).toBe(false);
+    expect(pairCount()).toBe(2);
+    await adjustDouble(actor, 'pool:shuriken', MAGE_BANE.uuid, CLUBHEAD.uuid, 'fortitude', -1, poisons);
+    expect(pairCount()).toBe(1);
+    await adjustDouble(actor, 'pool:shuriken', MAGE_BANE.uuid, CLUBHEAD.uuid, 'fortitude', null, poisons);
+    expect(pairCount()).toBe(0);
   });
 
   test('pairing poisons with different saves asks which save to use', async () => {

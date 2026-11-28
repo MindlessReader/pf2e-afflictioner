@@ -171,12 +171,6 @@ li.formula-item > .cost {
   cursor: pointer;
 }
 
-.afl-x2.afl-x2-paired {
-  background: var(--color-pf-primary, #5e0000);
-  border-color: var(--color-pf-primary, #5e0000);
-  color: #fff;
-}
-
 .afl-x2.afl-x2-pending {
   background: var(--color-pf-primary, #5e0000);
   border-color: #e05a00;
@@ -298,4 +292,31 @@ li.formula-item.afl-dose-row {
 
 .item-controls > a[data-afl="remove-dose"] {
   margin-right: 0.15rem;
+}
+
+/* A shuriken section's Double Poisons: the second poison's icon tucked onto the first's */
+li.formula-item.afl-double-row .afl-double-icons {
+  position: relative;
+}
+
+li.formula-item.afl-double-row .afl-second-icon {
+  position: absolute;
+  right: -0.2rem;
+  bottom: -0.2rem;
+  width: 60%;
+  height: 60%;
+  border: 1px solid var(--sub, #605856);
+  border-radius: 2px;
+  background: var(--bg, #f8f4f1);
+}
+
+li.formula-item.afl-double-row .afl-double-mark {
+  display: block;
+  text-align: center;
+  font-size: var(--font-size-11, 11px);
+  color: var(--color-pf-primary, #5e0000);
+}
+
+li.formula-item.afl-double-row .quantity .adjust {
+  cursor: pointer;
 }

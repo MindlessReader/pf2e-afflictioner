@@ -91,8 +91,9 @@ export function doseEffect(kind, retrievable, outcome) {
 //     none means crafted normally), one per formula
 //   doses: [{ target, uuid }] - single doses in a coating (up to two) or injection (one)
 //     section, taken off the formula's stack wherever that is
-//   pairs: [{ target, a, b, saveType }] - Double Poisons: two formulas of the same shuriken
-//     section, or the save picked for a coating section's two doses
+//   pairs: [{ target, a, b, saveType, count }] - in a shuriken section, `count` Double Poisons
+//     each made of one dose of two formulas whose stacks are in that section (a formula can be
+//     in several pairs); in a coating section, the save picked for its two doses
 export const SECTION_LIMITS = { coat: 2, inject: 1 };
 
 export function emptyPlan() {
@@ -143,30 +144,36 @@ export function normalizePlan(plan) {
     if (entry?.partner) pairs.push({ target: entry.target, a: entry.uuid, b: entry.partner, saveType: entry.saveType || null });
   }
   for (const pair of Array.isArray(plan.pairs) ? plan.pairs : []) {
-    if (pair?.target && pair.a && pair.b) pairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType || null });
+    if (pair?.target && pair.a && pair.b) pairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType || null, count: pair.count });
   }
-  // A pair only stands while both formulas are in its section, and each is in one pair there.
+  // A pair only stands while both formulas are in its section. Shuriken pairs of the same two
+  // poisons and save add up; a coating section has one pair, its save.
   const sectionOf = new Map(assignments.map(entry => [entry.uuid, entry.target]));
   const inSection = (uuid, target) => isSingleDoseTarget(target)
     ? doses.some(d => d.target === target && d.uuid === uuid)
     : sectionOf.get(uuid) === target;
-  const paired = new Set();
   const validPairs = [];
   for (const pair of pairs) {
     if (pair.a === pair.b || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
-    const keys = [`${pair.target}|${pair.a}`, `${pair.target}|${pair.b}`];
-    if (isSingleDoseTarget(pair.target) ? validPairs.some(p => p.target === pair.target) : keys.some(k => paired.has(k))) continue;
-    keys.forEach(k => paired.add(k));
-    validPairs.push(pair);
+    if (isSingleDoseTarget(pair.target)) {
+      if (!validPairs.some(p => p.target === pair.target)) validPairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType });
+      continue;
+    }
+    const count = Math.max(1, Math.floor(Number(pair.count) || 1));
+    const same = validPairs.find(p => p.target === pair.target && p.saveType === pair.saveType &&
+      ((p.a === pair.a && p.b === pair.b) || (p.a === pair.b && p.b === pair.a)));
+    if (same) same.count += count;
+    else validPairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType, count });
   }
   return { assignments, doses, pairs: validPairs, showCraftedShuriken: !!plan.showCraftedShuriken };
 }
 
 /**
  * Turn the plan into dose counts for today's prepared formulas. Coating and injection sections
- * take their single doses first, from the formula's stack. In a shuriken section, paired
- * formulas combine one to one into Double Poisons and every other dose of its stacks goes on
- * the shuriken as it is. Whatever is left stays in the inventory.
+ * take their single doses first, from the formula's stack. In a shuriken section, each pair
+ * takes one dose of both formulas per Double Poison, as far as the stacks allow, and every
+ * other dose of its stacks goes on the shuriken as it is. Whatever is left stays in the
+ * inventory.
  * Returns { pools, doubles, slots, uses, leftover }, where uses maps a formula uuid to
  * [{ target, kind: 'slot'|'double'|'pool', count }].
  */
@@ -207,13 +214,13 @@ export function derivePlan(plan, formulas) {
   const pools = [];
   for (const [target, uuids] of sections) {
     for (const pair of plan.pairs.filter(p => p.target === target)) {
-      const count = Math.min(remaining.get(pair.a) ?? 0, remaining.get(pair.b) ?? 0);
+      const count = Math.min(pair.count ?? 1, remaining.get(pair.a) ?? 0, remaining.get(pair.b) ?? 0);
       if (!(count > 0)) continue;
       take(pair.a, count);
       take(pair.b, count);
       use(pair.a, target, 'double', count);
       use(pair.b, target, 'double', count);
-      doubles.push({ id: `${target}|${pair.a}|${pair.b}`, target, a: pair.a, b: pair.b, saveType: pair.saveType, count });
+      doubles.push({ id: `${target}|${pair.a}|${pair.b}|${pair.saveType}`, target, a: pair.a, b: pair.b, saveType: pair.saveType, count });
     }
     for (const uuid of uuids) {
       const count = take(uuid, Infinity);
