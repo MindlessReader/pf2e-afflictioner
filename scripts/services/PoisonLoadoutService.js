@@ -85,46 +85,95 @@ export function doseEffect(kind, retrievable, outcome) {
   return retrievable ? DOSE_EFFECT.PENDING : DOSE_EFFECT.SPENT;
 }
 
+// The stored plan says where each prepared formula goes; the dose counts come from the
+// Advanced Alchemy quantities at the time it is applied.
+//   assignments: [{ uuid, target, partner, saveType }] - every dose of the formula goes to a
+//     pool target; with a partner, doses pair up with the partner's into Double Poisons first
+//   slots: [{ target, a, b, saveType }] - one dose each, taken before anything else
 export function emptyPlan() {
-  return { pools: [], doubles: [], slots: [], showCraftedShuriken: false };
+  return { assignments: [], slots: [], showCraftedShuriken: false };
 }
 
 export function normalizePlan(plan) {
   const base = emptyPlan();
   if (!plan || typeof plan !== 'object') return base;
+  const seen = new Set();
+  const assignments = (Array.isArray(plan.assignments) ? plan.assignments : [])
+    .filter(entry => entry?.uuid && entry?.target && !seen.has(entry.uuid) && seen.add(entry.uuid))
+    .map(entry => ({ uuid: entry.uuid, target: entry.target, partner: entry.partner || null, saveType: entry.saveType || null }));
   return {
-    pools: Array.isArray(plan.pools) ? plan.pools.filter(p => p?.target && p?.uuid && p.count > 0) : [],
-    doubles: Array.isArray(plan.doubles) ? plan.doubles.filter(d => d?.target && d?.a && d?.b && d.count > 0) : [],
-    slots: Array.isArray(plan.slots) ? plan.slots.filter(s => s?.target && (s.a || s.b)) : [],
+    assignments,
+    slots: (Array.isArray(plan.slots) ? plan.slots : [])
+      .filter(slot => slot?.target && (slot.a || slot.b))
+      .map(slot => ({ target: slot.target, a: slot.a || null, b: slot.b || null, saveType: slot.saveType || null })),
     showCraftedShuriken: !!plan.showCraftedShuriken,
   };
 }
 
-/** How many doses of each formula the plan uses: pools + both halves of doubles + slots. */
-export function plannedUsage(plan) {
-  const usage = new Map();
-  const add = (uuid, count) => {
-    if (!uuid || !(count > 0)) return;
-    usage.set(uuid, (usage.get(uuid) ?? 0) + count);
+/**
+ * Turn the plan into dose counts for today's prepared formulas: slots take one dose each,
+ * partnered assignments pair doses into Double Poisons, then each assigned formula's remaining
+ * doses go to its target. Whatever is left stays in the inventory.
+ * Returns { pools, doubles, slots, uses, leftover }, where uses maps a formula uuid to where
+ * its doses go: [{ target, kind: 'slot'|'double'|'pool', count }].
+ */
+export function derivePlan(plan, formulas) {
+  const remaining = new Map(formulas.map(formula => [formula.uuid, formula.quantity]));
+  const uses = new Map();
+  const take = (uuid, count) => {
+    const have = remaining.get(uuid) ?? 0;
+    const got = Math.max(0, Math.min(have, count));
+    remaining.set(uuid, have - got);
+    return got;
   };
-  for (const pool of plan.pools) add(pool.uuid, pool.count);
-  for (const double of plan.doubles) {
-    add(double.a, double.count);
-    add(double.b, double.count);
-  }
-  for (const slot of plan.slots) {
-    add(slot.a, 1);
-    add(slot.b, 1);
-  }
-  return usage;
-}
+  const use = (uuid, target, kind, count) => {
+    if (!(count > 0)) return;
+    const list = uses.get(uuid) ?? [];
+    const existing = list.find(entry => entry.target === target && entry.kind === kind);
+    if (existing) existing.count += count;
+    else list.push({ target, kind, count });
+    uses.set(uuid, list);
+  };
 
-/** Doses of each formula left over after the plan (negative when the plan asks for more). */
-export function unassignedCounts(formulas, plan) {
-  const usage = plannedUsage(plan);
-  const result = new Map();
-  for (const formula of formulas) result.set(formula.uuid, formula.quantity - (usage.get(formula.uuid) ?? 0));
-  return result;
+  const slots = [];
+  for (const slot of plan.slots) {
+    const a = slot.a && take(slot.a, 1) ? slot.a : null;
+    const b = slot.b && take(slot.b, 1) ? slot.b : null;
+    if (a) use(a, slot.target, 'slot', 1);
+    if (b) use(b, slot.target, 'slot', 1);
+    if (a || b) slots.push({ target: slot.target, a, b, saveType: slot.saveType });
+  }
+
+  const doubles = [];
+  for (const entry of plan.assignments) {
+    if (!entry.partner) continue;
+    const count = entry.partner === entry.uuid
+      ? Math.floor((remaining.get(entry.uuid) ?? 0) / 2)
+      : Math.min(remaining.get(entry.uuid) ?? 0, remaining.get(entry.partner) ?? 0);
+    if (!(count > 0)) continue;
+    take(entry.uuid, count);
+    take(entry.partner, count);
+    use(entry.uuid, entry.target, 'double', count);
+    use(entry.partner, entry.target, 'double', count);
+    doubles.push({
+      id: `${entry.target}|${entry.uuid}|${entry.partner}`,
+      target: entry.target,
+      a: entry.uuid,
+      b: entry.partner,
+      saveType: entry.saveType,
+      count,
+    });
+  }
+
+  const pools = [];
+  for (const entry of plan.assignments) {
+    const count = take(entry.uuid, Infinity);
+    if (!(count > 0)) continue;
+    use(entry.uuid, entry.target, 'pool', count);
+    pools.push({ target: entry.target, uuid: entry.uuid, count });
+  }
+
+  return { pools, doubles, slots, uses, leftover: remaining };
 }
 
 export class PoisonLoadoutService {
@@ -140,7 +189,7 @@ export class PoisonLoadoutService {
 
   static hasPlan(actor) {
     const plan = this.getPlan(actor);
-    return plan.pools.length > 0 || plan.doubles.length > 0 || plan.slots.length > 0;
+    return plan.assignments.length > 0 || plan.slots.length > 0;
   }
 
   /** Injury poisons and shuriken prepared in daily-prep crafting abilities, summed by formula. */
@@ -214,7 +263,7 @@ export class PoisonLoadoutService {
 
     // Shuriken crafted today get new item ids every day, so their targets follow the formula
     // and match the crafted weapon by name.
-    const planned = new Set([...plan.pools, ...plan.doubles].map(entry => entry.target));
+    const planned = new Set(plan.assignments.map(entry => entry.target));
     for (const formula of craftedShuriken) {
       const key = `crafted:${formula.uuid}`;
       if (!plan.showCraftedShuriken && !planned.has(key)) continue;
@@ -447,9 +496,10 @@ export class PoisonLoadoutService {
    * puts in a container stays where it is.
    */
   static async reconcile(actor) {
-    const plan = this.getPlan(actor);
+    const stored = this.getPlan(actor);
     const { poisons, shuriken } = await this.getPreparedFormulas(actor);
-    const targets = this.getTargets(actor, plan, shuriken);
+    const targets = this.getTargets(actor, stored, shuriken);
+    const plan = derivePlan(stored, poisons);
     const formulaFor = item => poisons.find(formula => itemMatchesFormula(item, formula)) ?? null;
     const containerIds = new Set(this.getContainers(actor).map(c => c.id));
     const managed = item => isTemporary(item) && (this.isDoublePoisonItem(item) || (isInjuryPoisonItem(item) && formulaFor(item)));

@@ -1,19 +1,73 @@
 /**
  * PF2e Afflictioner - Poison Loadout
- * Crafting tab plan and Strike row controls on the PF2e character sheet
+ * Advanced Alchemy sections on the Crafting tab and Strike row controls on the character sheet
  */
-.afl-loadout > .action-header {
+
+/* ---------- shared ---------- */
+.afl-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 auto;
+  border: none;
+  object-fit: contain;
+  text-align: center;
+  line-height: 1.5rem;
+}
+
+a.content-link.afl-link {
+  background: none;
+  border: none;
+  padding: 0;
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+a.content-link.afl-link > i {
+  display: none;
+}
+
+.afl-qty {
+  margin-left: auto;
+  padding-left: 0.5rem;
+  opacity: 0.8;
+}
+
+.afl-clear {
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.afl-clear:hover {
+  opacity: 1;
+}
+
+.afl-warning {
+  color: var(--color-level-error, #b30000);
+  font-size: var(--font-size-12, 12px);
+}
+
+/* ---------- Advanced Alchemy sections ---------- */
+.afl-alchemy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.25rem 0;
+}
+
+.afl-alchemy-header {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.5rem;
 }
 
-.afl-loadout > .action-header h3 {
-  flex: 1;
-  margin: 0;
+.afl-alchemy-header:empty {
+  display: none;
 }
 
-.afl-loadout .afl-toggle {
+.afl-alchemy .afl-toggle {
   display: flex;
   align-items: center;
   gap: 0.25rem;
@@ -21,92 +75,128 @@
   white-space: nowrap;
 }
 
-.afl-loadout .afl-apply {
+.afl-alchemy .afl-apply {
   flex: 0 0 auto;
   width: auto;
   line-height: 1.5;
   padding: 0 0.5rem;
 }
 
-.afl-loadout-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.35rem 0.5rem;
+.afl-section {
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  padding: 0.15rem 0.25rem;
 }
 
-.afl-loadout-target h4 {
-  margin: 0 0 0.2rem;
+.afl-section.afl-drop-over,
+.afl-slot.afl-drop-over {
+  border-color: var(--color-border-highlight, #ff6400);
+  background: rgba(255, 100, 0, 0.08);
+}
+
+.afl-section-title {
+  margin: 0.15rem 0;
   font-weight: 600;
+  border-bottom: 1px solid var(--color-border-light-tertiary, rgba(0, 0, 0, 0.25));
 }
 
-.afl-loadout .afl-row,
-.afl-loadout .afl-slot-row {
+.afl-section > .afl-drop-hint {
+  font-size: var(--font-size-12, 12px);
+  font-style: italic;
+  opacity: 0.7;
+  padding: 0.15rem 0.25rem;
+}
+
+.afl-section.afl-has-rows > .afl-drop-hint {
+  display: none;
+}
+
+.afl-section .afl-rows {
+  margin: 0;
+  padding: 0;
+}
+
+.afl-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.afl-slot {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  min-height: 1.75rem;
+  gap: 0.35rem;
+  flex: 1 1 12rem;
+  min-height: 2rem;
+  padding: 0.15rem 0.35rem;
+  border: 1px dashed var(--color-border-light-tertiary, rgba(0, 0, 0, 0.35));
+  border-radius: 4px;
 }
 
-.afl-loadout .afl-row img {
-  width: 1.5rem;
-  height: 1.5rem;
-  border: none;
+.afl-slot.filled {
+  border-style: solid;
 }
 
-.afl-loadout .afl-row .afl-name {
-  flex: 1;
+.afl-slot .afl-clear {
+  margin-left: auto;
 }
 
-.afl-loadout .afl-row .afl-count {
-  min-width: 1.5rem;
-  text-align: center;
+.afl-slot .afl-drop-hint {
+  font-size: var(--font-size-12, 12px);
+  font-style: italic;
+  opacity: 0.7;
 }
 
-.afl-loadout .afl-row a {
-  cursor: pointer;
-}
-
-.afl-loadout select {
-  width: auto;
-  max-width: 100%;
-}
-
-.afl-loadout .afl-warning {
-  color: var(--color-level-error, #b30000);
+.afl-save {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
   font-size: var(--font-size-12, 12px);
 }
 
-.afl-loadout .afl-chip {
-  display: inline-block;
-  margin: 0 0.25rem 0.2rem 0;
-  padding: 0 0.4rem;
-  border: 1px solid var(--color-border-light-tertiary, #999);
-  border-radius: 3px;
+.afl-save select {
+  width: auto;
 }
 
-.afl-loadout .afl-chip.afl-over {
-  color: var(--color-level-error, #b30000);
-  border-color: currentColor;
+/* Notes and the Double Poison control under a PF2e formula row */
+li.formula-item > .afl-row-extra {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0 0.25rem 0.2rem 2.25rem;
+  font-size: var(--font-size-12, 12px);
 }
 
-.afl-loadout .afl-hint {
-  font-style: italic;
+.afl-row-extra .afl-partner {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.afl-row-extra .afl-partner .afl-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.afl-row-extra .afl-make-double {
+  cursor: pointer;
+}
+
+.afl-row-extra .afl-usage {
   opacity: 0.8;
 }
 
+/* ---------- Strike rows ---------- */
 .afl-strike-poison {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.35rem 0.6rem;
   margin-top: 0.25rem;
-}
-
-.afl-strike-poison select {
-  width: auto;
-  max-width: 14rem;
-  height: 1.5rem;
 }
 
 .afl-strike-poison .use-action {
@@ -114,5 +204,77 @@
 }
 
 .afl-strike-poison .afl-slot-info {
-  font-size: var(--font-size-12, 12px);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.afl-strike-poison .afl-slot-info .afl-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.afl-dose-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: auto;
+  min-width: 12rem;
+  max-width: 100%;
+  height: 1.9rem;
+  padding: 0 0.4rem;
+  line-height: normal;
+  text-align: left;
+}
+
+.afl-dose-picker .afl-icon {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.afl-dose-picker .afl-caret {
+  margin-left: auto;
+  padding-left: 0.4rem;
+}
+
+.afl-dose-picker .afl-qty {
+  margin-left: 0;
+}
+
+/* The open list lives on <body>, outside the sheet, so it brings its own colours. */
+.afl-dose-menu {
+  position: fixed;
+  z-index: 9990;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 0.2rem 0;
+  background: #f0e9dc;
+  color: #191813;
+  border: 1px solid #7a5b3b;
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-primary, sans-serif);
+  font-size: var(--font-size-14, 14px);
+}
+
+.afl-dose-option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.afl-dose-option:hover {
+  background: rgba(122, 91, 59, 0.18);
+}
+
+.afl-dose-option.selected {
+  background: rgba(122, 91, 59, 0.32);
+  font-weight: 600;
+}
+
+.afl-dose-option > i.afl-icon {
+  font-size: 1rem;
+  opacity: 0.7;
 }

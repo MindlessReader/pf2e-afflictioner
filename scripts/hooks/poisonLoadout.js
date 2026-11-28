@@ -2,12 +2,14 @@ import { MODULE_ID } from '../constants.js';
 import {
   PoisonLoadoutService,
   LOADOUT_KINDS,
-  unassignedCounts,
+  derivePlan,
+  isInjuryPoisonItem,
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
 
 const K = 'PF2E_AFFLICTIONER.LOADOUT';
 const WRAPPED = Symbol.for(`${MODULE_ID}.poisonLoadoutWrapped`);
+const NOT_APPLIED = 'none';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -17,6 +19,20 @@ function escapeHtml(value) {
 
 function saveLabel(saveType) {
   return game.i18n.localize(`PF2E.Saves${String(saveType || 'fortitude').replace(/^./, c => c.toUpperCase())}Short`);
+}
+
+/** An item name as a content link, so PF2e Hover Preview (and a click) show the item. */
+function itemLink(uuid, name) {
+  return `<a class="content-link afl-link" draggable="false" data-uuid="${escapeHtml(uuid)}" data-type="Item">${escapeHtml(name)}</a>`;
+}
+
+function doseLabel(item, { quantity = true } = {}) {
+  return `<img class="afl-icon" src="${escapeHtml(item.img)}">${itemLink(item.uuid, item.name)}${quantity ? `<span class="afl-qty">×${item.system.quantity}</span>` : ''}`;
+}
+
+// The sheet is a form that submits on change; keep the loadout controls to themselves.
+function isolate(root) {
+  for (const type of ['change', 'input', 'submit']) root.addEventListener(type, event => event.stopPropagation());
 }
 
 export function registerPoisonLoadoutHooks() {
@@ -68,7 +84,7 @@ async function onRenderCharacterSheet(app, html) {
   if (!root?.querySelector) return;
   try {
     renderStrikeControls(actor, root);
-    await renderCraftingPanel(actor, root);
+    await renderAlchemySections(actor, root);
   } catch (error) {
     console.error('PF2e Afflictioner | Poison loadout sheet render failed:', error);
   }
@@ -87,14 +103,12 @@ export function renderStrikeControls(actor, root) {
     const parts = [];
     const pool = PoisonLoadoutService.getContainerForWeapon(actor, weapon, LOADOUT_KINDS.POOL);
     if (pool) {
-      const doses = PoisonLoadoutService.getPoolDoses(actor, weapon);
       const selected = PoisonLoadoutService.getSelectedDose(actor, weapon);
-      const options = doses.map(item => `<option value="${item.id}"${item === selected ? ' selected' : ''}>${escapeHtml(item.name)} (${item.system.quantity})</option>`).join('');
       parts.push(`
-        <i class="fa-solid fa-flask" data-tooltip="${escapeHtml(i.localize(`${K}.STRIKE_SELECT_TOOLTIP`))}"></i>
-        <select data-afl-strike="select">
-          <option value="">${escapeHtml(i.localize(`${K}.NO_POISON`))}</option>${options}
-        </select>`);
+        <button type="button" class="afl-dose-picker" data-afl-strike="pick" data-tooltip="${escapeHtml(i.localize(`${K}.STRIKE_SELECT_TOOLTIP`))}">
+          ${selected ? doseLabel(selected) : `<i class="fa-solid fa-flask afl-icon"></i><span>${escapeHtml(i.localize(`${K}.NO_POISON`))}</span>`}
+          <i class="fa-solid fa-caret-down afl-caret"></i>
+        </button>`);
     }
     const thrown = PoisonLoadoutService.getThrownState(weapon);
     if (thrown.count || thrown.coated.length) {
@@ -105,15 +119,19 @@ export function renderStrikeControls(actor, root) {
         </button>`);
     }
 
-    const coat = PoisonLoadoutService.getContainerForWeapon(actor, weapon, LOADOUT_KINDS.COAT);
-    if (coat) {
-      const dose = PoisonLoadoutService.getSlotDose(actor, weapon, LOADOUT_KINDS.COAT);
-      parts.push(`<span class="afl-slot-info"><i class="fa-solid fa-flask"></i> ${escapeHtml(dose ? i.format(`${K}.STRIKE_COATED`, { poisonName: dose.name }) : i.localize(`${K}.STRIKE_NOT_COATED`))}</span>`);
+    const slotLine = (kind, icon, emptyKey, labelKey) => {
+      const dose = PoisonLoadoutService.getSlotDose(actor, weapon, kind);
+      const text = dose
+        ? `${escapeHtml(i.localize(labelKey))} ${doseLabel(dose, { quantity: false })}`
+        : escapeHtml(i.localize(emptyKey));
+      return { dose, html: `<span class="afl-slot-info"><i class="fa-solid ${icon}"></i> ${text}</span>` };
+    };
+    if (PoisonLoadoutService.getContainerForWeapon(actor, weapon, LOADOUT_KINDS.COAT)) {
+      parts.push(slotLine(LOADOUT_KINDS.COAT, 'fa-flask', `${K}.STRIKE_NOT_COATED`, `${K}.STRIKE_COATED_LABEL`).html);
     }
-    const inject = PoisonLoadoutService.getContainerForWeapon(actor, weapon, LOADOUT_KINDS.INJECT);
-    if (inject) {
-      const dose = PoisonLoadoutService.getSlotDose(actor, weapon, LOADOUT_KINDS.INJECT);
-      parts.push(`<span class="afl-slot-info"><i class="fa-solid fa-syringe"></i> ${escapeHtml(dose ? i.format(`${K}.STRIKE_INJECTION`, { poisonName: dose.name }) : i.localize(`${K}.STRIKE_NOT_LOADED`))}</span>`);
+    if (PoisonLoadoutService.getContainerForWeapon(actor, weapon, LOADOUT_KINDS.INJECT)) {
+      const { dose, html } = slotLine(LOADOUT_KINDS.INJECT, 'fa-syringe', `${K}.STRIKE_NOT_LOADED`, `${K}.STRIKE_INJECTION_LABEL`);
+      parts.push(html);
       if (dose) {
         parts.push(`
           <button type="button" class="use-action" data-afl-strike="inject" data-tooltip="${escapeHtml(i.localize(`${K}.INJECT_TOOLTIP`))}">
@@ -129,9 +147,11 @@ export function renderStrikeControls(actor, root) {
     (row.querySelector(':scope > section') ?? row).appendChild(div);
     isolate(div);
 
-    div.querySelector('[data-afl-strike="select"]')?.addEventListener('change', async event => {
-      const item = actor.items.get(event.currentTarget.value) ?? null;
-      await PoisonLoadoutService.selectDose(weapon, item);
+    const picker = div.querySelector('[data-afl-strike="pick"]');
+    picker?.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openDoseMenu(actor, weapon, picker);
     });
     div.querySelector('[data-afl-strike="retrieve"]')?.addEventListener('click', async () => {
       await PoisonLoadoutService.retrieveThrown(actor);
@@ -143,240 +163,355 @@ export function renderStrikeControls(actor, root) {
   }
 }
 
-// ---------- Crafting tab ----------
+let openMenu = null;
 
-function poisonOptions(poisons, unassigned, current) {
-  return poisons
-    .filter(formula => formula.uuid === current || (unassigned.get(formula.uuid) ?? 0) > 0)
-    .map(formula => `<option value="${escapeHtml(formula.uuid)}"${formula.uuid === current ? ' selected' : ''}>${escapeHtml(formula.name)}</option>`)
-    .join('');
+function closeDoseMenu() {
+  openMenu?.cleanup();
+  openMenu = null;
 }
 
-function renderSlotTarget(actor, target, plan, poisons, unassigned) {
-  const i = game.i18n;
-  const slot = plan.slots.find(s => s.target === target.key) ?? {};
-  const canDouble = target.kind === LOADOUT_KINDS.COAT && WeaponCoatingService._canUseDoublePoison(actor);
-  const blank = `<option value="">${escapeHtml(i.localize(`${K}.EMPTY_SLOT`))}</option>`;
-  let extra = '';
-  if (canDouble && slot.a && slot.b) {
-    const first = poisons.find(f => f.uuid === slot.a);
-    const second = poisons.find(f => f.uuid === slot.b);
-    const problem = first && second ? PoisonLoadoutService.doublePoisonProblem(actor, first, second) : null;
-    if (problem) {
-      extra += `<span class="afl-warning"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(PoisonLoadoutService.describeProblem(problem))}</span>`;
-    }
-    if (first && second && first.saveType !== second.saveType) {
-      const save = slot.saveType || first.saveType;
-      extra += `<select data-afl="slot-save">${[first.saveType, second.saveType].map(type => `<option value="${type}"${type === save ? ' selected' : ''}>${escapeHtml(saveLabel(type))}</option>`).join('')}</select>`;
-    }
-  }
-  return `
-    <div class="afl-loadout-target" data-target="${escapeHtml(target.key)}" data-kind="${target.kind}">
-      <h4>${escapeHtml(target.label)}</h4>
-      <div class="afl-slot-row">
-        <select data-afl="slot" data-slot="a">${blank}${poisonOptions(poisons, unassigned, slot.a)}</select>
-        ${canDouble ? `<select data-afl="slot" data-slot="b" data-tooltip="${escapeHtml(i.localize(`${K}.SECOND_SLOT_TOOLTIP`))}">${blank}${poisonOptions(poisons, unassigned, slot.b)}</select>` : ''}
-        ${extra}
-      </div>
-    </div>`;
-}
+/** The poison picker: a list with icons and hoverable names, like the Advanced Alchemy rows. */
+export function openDoseMenu(actor, weapon, anchor) {
+  const wasOpenHere = openMenu?.anchor === anchor;
+  closeDoseMenu();
+  if (wasOpenHere) return null;
 
-function renderPoolTarget(actor, target, plan, poisons, unassigned) {
   const i = game.i18n;
-  const canDouble = WeaponCoatingService._canUseDoublePoison(actor);
-  const rows = plan.pools.filter(p => p.target === target.key).map(pool => {
-    const formula = poisons.find(f => f.uuid === pool.uuid);
-    const name = formula?.name ?? i.localize(`${K}.MISSING_FORMULA`);
-    return `
-      <div class="afl-row" data-uuid="${escapeHtml(pool.uuid)}">
-        ${formula?.img ? `<img src="${escapeHtml(formula.img)}">` : ''}
-        <span class="afl-name">${escapeHtml(name)}</span>
-        <a data-afl="dec"><i class="fa-solid fa-minus"></i></a>
-        <span class="afl-count">${pool.count}</span>
-        <a data-afl="inc"><i class="fa-solid fa-plus"></i></a>
-        ${canDouble ? `<a data-afl="make-double" data-tooltip="${escapeHtml(i.localize(`${K}.MAKE_DOUBLE_TOOLTIP`))}"><i class="fa-solid fa-clone"></i></a>` : ''}
-      </div>`;
-  });
-  for (const double of plan.doubles.filter(d => d.target === target.key)) {
-    const first = poisons.find(f => f.uuid === double.a);
-    const second = poisons.find(f => f.uuid === double.b);
-    const name = i.format(`${K}.DOUBLE_ROW`, {
-      first: first?.name ?? '?',
-      second: second?.name ?? '?',
-      save: saveLabel(double.saveType),
+  const doses = PoisonLoadoutService.getPoolDoses(actor, weapon);
+  const selected = PoisonLoadoutService.getSelectedDose(actor, weapon);
+  const menu = document.createElement('div');
+  menu.className = 'afl-dose-menu';
+  menu.innerHTML = [
+    `<div class="afl-dose-option${selected ? '' : ' selected'}" data-item-id=""><i class="fa-solid fa-ban afl-icon"></i><span>${escapeHtml(i.localize(`${K}.NO_POISON`))}</span></div>`,
+    ...doses.map(item => `<div class="afl-dose-option${item === selected ? ' selected' : ''}" data-item-id="${item.id}">${doseLabel(item)}</div>`),
+  ].join('');
+
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${rect.left}px`;
+  menu.style.top = `${rect.bottom + 2}px`;
+  menu.style.minWidth = `${Math.max(rect.width, 220)}px`;
+  document.body.appendChild(menu);
+  const below = window.innerHeight - rect.bottom - 8;
+  if (menu.offsetHeight > below && rect.top > below) menu.style.top = `${Math.max(8, rect.top - menu.offsetHeight - 2)}px`;
+
+  for (const option of menu.querySelectorAll('.afl-dose-option')) {
+    option.addEventListener('click', async event => {
+      // The name is a link for hover previews only; a click anywhere on the row selects it.
+      event.preventDefault();
+      event.stopPropagation();
+      closeDoseMenu();
+      await PoisonLoadoutService.selectDose(weapon, actor.items.get(option.dataset.itemId) ?? null);
     });
-    rows.push(`
-      <div class="afl-row afl-double" data-double-id="${escapeHtml(double.id)}">
-        <i class="fa-solid fa-clone"></i>
-        <span class="afl-name">${escapeHtml(name)}</span>
-        <a data-afl="double-dec"><i class="fa-solid fa-minus"></i></a>
-        <span class="afl-count">${double.count}</span>
-        <a data-afl="double-inc"><i class="fa-solid fa-plus"></i></a>
-      </div>`);
   }
-  const addOptions = poisonOptions(poisons, unassigned, null);
-  return `
-    <div class="afl-loadout-target" data-target="${escapeHtml(target.key)}" data-kind="${target.kind}">
-      <h4>${escapeHtml(target.label)}</h4>
-      ${rows.join('')}
-      ${addOptions ? `<select data-afl="add-pool"><option value="">${escapeHtml(i.localize(`${K}.ADD_POISON`))}</option>${addOptions}</select>` : ''}
-    </div>`;
+
+  const onPointerDown = event => {
+    if (!menu.contains(event.target) && !anchor.contains(event.target)) closeDoseMenu();
+  };
+  const onKey = event => {
+    if (event.key === 'Escape') closeDoseMenu();
+  };
+  const onScroll = event => {
+    if (!menu.contains(event.target)) closeDoseMenu();
+  };
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('scroll', onScroll, true);
+  openMenu = {
+    anchor,
+    menu,
+    cleanup() {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('scroll', onScroll, true);
+      menu.remove();
+    },
+  };
+  return menu;
 }
 
-export async function renderCraftingPanel(actor, root) {
-  const list = root.querySelector('.tab.crafting .crafting-entry-list, [data-tab="crafting"] .crafting-entry-list');
-  if (!list) return;
+// ---------- Advanced Alchemy sections ----------
+
+function readDragData(event) {
+  const TextEditorImpl = globalThis.foundry?.applications?.ux?.TextEditor?.implementation;
+  try {
+    if (TextEditorImpl?.getDragEventData) return TextEditorImpl.getDragEventData(event);
+    return JSON.parse(event.dataTransfer?.getData('text/plain') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function formulaUuidFromDrag(data) {
+  if (data?.pf2e?.type !== 'CraftingFormula') return null;
+  return data.uuid ?? data.pf2e.itemUuid ?? null;
+}
+
+/** Where a formula's doses go, as a short note under its row. */
+function usageNote(uses, sectionKey, targets, leftover) {
+  const i = game.i18n;
+  const label = key => targets.find(t => t.key === key)?.label ?? key;
+  const notes = (uses ?? [])
+    .filter(use => !(use.kind === 'pool' && use.target === sectionKey))
+    .map(use => i.format(use.kind === 'double' ? `${K}.USE_DOUBLE` : `${K}.USE_TARGET`, { count: use.count, target: label(use.target) }));
+  if (notes.length && sectionKey === NOT_APPLIED && leftover > 0) {
+    notes.push(i.format(`${K}.USE_INVENTORY`, { count: leftover }));
+  }
+  return notes.join(' · ');
+}
+
+export async function renderAlchemySections(actor, root) {
+  const entries = Array.from(root.querySelectorAll('.tab.crafting li.alchemical-entry[data-ability], [data-tab="crafting"] li.alchemical-entry[data-ability]'));
+  if (!entries.length) return;
   const { poisons, shuriken } = await PoisonLoadoutService.getPreparedFormulas(actor);
   const plan = PoisonLoadoutService.getPlan(actor);
-  list.querySelector('.afl-loadout')?.remove();
-  if (!poisons.length && !PoisonLoadoutService.hasPlan(actor)) return;
-
-  const i = game.i18n;
   const targets = PoisonLoadoutService.getTargets(actor, plan, shuriken);
-  const unassigned = unassignedCounts(poisons, plan);
-  const sections = targets.map(target => target.kind === LOADOUT_KINDS.POOL
-    ? renderPoolTarget(actor, target, plan, poisons, unassigned)
-    : renderSlotTarget(actor, target, plan, poisons, unassigned)).join('');
-  const leftovers = poisons.map(formula => {
-    const count = unassigned.get(formula.uuid) ?? 0;
-    if (count === 0) return '';
-    return `<span class="afl-chip${count < 0 ? ' afl-over' : ''}">${escapeHtml(formula.name)} ×${count}</span>`;
-  }).join('');
+  if (!targets.length) return;
+  const derived = derivePlan(plan, poisons);
   const complete = !!actor.flags?.pf2e?.dailyCraftingComplete;
+  const canDouble = WeaponCoatingService._canUseDoublePoison(actor);
+  const i = game.i18n;
 
-  const li = document.createElement('li');
-  li.className = 'crafting-entry afl-loadout';
-  li.innerHTML = `
-    <div class="action-header">
-      <h3>${escapeHtml(i.localize(`${K}.TITLE`))}</h3>
-      ${shuriken.length ? `<label class="afl-toggle"><input type="checkbox" data-afl="toggle-crafted"${plan.showCraftedShuriken ? ' checked' : ''}> ${escapeHtml(i.localize(`${K}.SHOW_CRAFTED_SHURIKEN`))}</label>` : ''}
-      ${complete ? `<button type="button" class="afl-apply" data-afl="apply" data-tooltip="${escapeHtml(i.localize(`${K}.APPLY_TOOLTIP`))}"><i class="fa-solid fa-boxes-packing"></i> ${escapeHtml(i.localize(`${K}.APPLY`))}</button>` : ''}
-    </div>
-    <div class="afl-loadout-body">
-      ${sections || `<p class="afl-hint">${escapeHtml(i.localize(`${K}.NO_TARGETS`))}</p>`}
-      <div class="afl-loadout-target afl-unassigned">
-        <h4>${escapeHtml(i.localize(`${K}.UNASSIGNED`))}</h4>
-        ${leftovers || `<span class="afl-hint">${escapeHtml(i.localize(`${K}.NONE_LEFT`))}</span>`}
+  for (const entry of new Set(entries)) {
+    const list = entry.querySelector(':scope > ol.formula-list');
+    if (!list || list.querySelector(':scope > .afl-alchemy')) continue;
+    const abilitySlug = entry.dataset.ability;
+    const rows = Array.from(list.querySelectorAll(':scope > li.formula-item'));
+
+    const sectionKeys = [NOT_APPLIED, ...targets.map(t => t.key)];
+    const sectionHtml = key => {
+      const target = targets.find(t => t.key === key);
+      const label = target ? target.label : i.localize(`${K}.NOT_APPLIED`);
+      const kind = target?.kind ?? 'none';
+      const body = kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT
+        ? slotBoxes(actor, target, plan, poisons, canDouble)
+        : `<ol class="directory-list item-list formula-list afl-rows"></ol><div class="afl-drop-hint">${escapeHtml(i.localize(key === NOT_APPLIED ? `${K}.DROP_NOT_APPLIED` : `${K}.DROP_POOL`))}</div>`;
+      return `<div class="afl-section" data-target="${escapeHtml(key)}" data-kind="${kind}"><h4 class="afl-section-title">${escapeHtml(label)}</h4>${body}</div>`;
+    };
+
+    const container = document.createElement('li');
+    container.className = 'afl-alchemy';
+    container.innerHTML = `
+      <div class="afl-alchemy-header">
+        ${shuriken.length ? `<label class="afl-toggle"><input type="checkbox" data-afl="toggle-crafted"${plan.showCraftedShuriken ? ' checked' : ''}> ${escapeHtml(i.localize(`${K}.SHOW_CRAFTED_SHURIKEN`))}</label>` : ''}
+        ${complete ? `<button type="button" class="afl-apply" data-afl="apply" data-tooltip="${escapeHtml(i.localize(`${K}.APPLY_TOOLTIP`))}"><i class="fa-solid fa-boxes-packing"></i> ${escapeHtml(i.localize(`${K}.APPLY`))}</button>` : ''}
       </div>
-    </div>`;
+      ${sectionKeys.map(sectionHtml).join('')}`;
+    list.appendChild(container);
+    isolate(container);
 
-  const group = list.querySelector(':scope > [data-container-type="craftingEntryGroup"]');
-  if (group) group.after(li);
-  else list.prepend(li);
-  activatePanel(actor, li, poisons, plan);
+    // Move PF2e's own rows into their sections; their controls keep working since PF2e
+    // finds the formula from the row's data attributes.
+    for (const row of rows) {
+      const uuid = row.dataset.itemUuid;
+      const assignment = plan.assignments.find(a => a.uuid === uuid);
+      const key = assignment && targets.some(t => t.key === assignment.target && t.kind === LOADOUT_KINDS.POOL) ? assignment.target : NOT_APPLIED;
+      const section = Array.from(container.querySelectorAll('.afl-section')).find(el => el.dataset.target === key);
+      section?.querySelector('.afl-rows')?.appendChild(row);
+      decorateRow(actor, row, { uuid, key, assignment, poisons, targets, derived, canDouble });
+    }
+    for (const section of container.querySelectorAll('.afl-section')) {
+      if (section.querySelector('.afl-rows > li')) section.classList.add('afl-has-rows');
+      bindDrop(actor, abilitySlug, section);
+    }
+    bindAlchemyControls(actor, container, poisons);
+  }
 }
 
-// The sheet is a form that submits on change; keep the loadout controls to themselves.
-function isolate(root) {
-  for (const type of ['change', 'input', 'submit']) root.addEventListener(type, event => event.stopPropagation());
+function slotBoxes(actor, target, plan, poisons, canDouble) {
+  const i = game.i18n;
+  const slot = plan.slots.find(s => s.target === target.key) ?? {};
+  const keys = target.kind === LOADOUT_KINDS.COAT && canDouble ? ['a', 'b'] : ['a'];
+  const boxes = keys.map(key => {
+    const formula = poisons.find(f => f.uuid === slot[key]);
+    const content = formula
+      ? `<img class="afl-icon" src="${escapeHtml(formula.img)}">${itemLink(formula.uuid, formula.name)}<a class="afl-clear" data-afl="clear-slot" data-tooltip="${escapeHtml(i.localize(`${K}.CLEAR_SLOT`))}"><i class="fa-solid fa-xmark"></i></a>`
+      : `<span class="afl-drop-hint">${escapeHtml(i.localize(key === 'b' ? `${K}.DROP_SECOND` : `${K}.DROP_SLOT`))}</span>`;
+    return `<div class="afl-slot${formula ? ' filled' : ''}" data-slot="${key}">${content}</div>`;
+  }).join('');
+
+  let extra = '';
+  const first = poisons.find(f => f.uuid === slot.a);
+  const second = poisons.find(f => f.uuid === slot.b);
+  if (target.kind === LOADOUT_KINDS.COAT && first && second) {
+    const problem = PoisonLoadoutService.doublePoisonProblem(actor, first, second);
+    if (problem) extra += `<div class="afl-warning"><i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(PoisonLoadoutService.describeProblem(problem))}</div>`;
+    if (first.saveType !== second.saveType) {
+      const save = slot.saveType || first.saveType;
+      extra += `<label class="afl-save">${escapeHtml(i.localize(`${K}.DOUBLE_SAVE`))} <select data-afl="slot-save">${[first.saveType, second.saveType].map(type => `<option value="${type}"${type === save ? ' selected' : ''}>${escapeHtml(saveLabel(type))}</option>`).join('')}</select></label>`;
+    }
+  }
+  return `<div class="afl-slots">${boxes}</div>${extra}`;
 }
 
-function activatePanel(actor, panel, poisons, plan) {
-  isolate(panel);
-  const save = async mutate => {
-    const next = JSON.parse(JSON.stringify(plan));
-    if (mutate(next) === false) return;
-    await PoisonLoadoutService.savePlan(actor, next);
+function decorateRow(actor, row, { uuid, key, assignment, poisons, targets, derived, canDouble }) {
+  const i = game.i18n;
+  const formula = poisons.find(f => f.uuid === uuid);
+  const parts = [];
+  if (formula && key !== NOT_APPLIED && canDouble) {
+    const partner = assignment?.partner ? poisons.find(f => f.uuid === assignment.partner) : null;
+    if (partner) {
+      parts.push(`<span class="afl-partner"><i class="fa-solid fa-clone"></i> ${escapeHtml(i.format(`${K}.PARTNER`, { save: saveLabel(assignment.saveType || formula.saveType) }))} <img class="afl-icon" src="${escapeHtml(partner.img)}">${itemLink(partner.uuid, partner.name)}<a class="afl-clear" data-afl="clear-partner" data-tooltip="${escapeHtml(i.localize(`${K}.CLEAR_PARTNER`))}"><i class="fa-solid fa-xmark"></i></a></span>`);
+    } else {
+      parts.push(`<a class="afl-make-double" data-afl="make-double"><i class="fa-solid fa-clone"></i> ${escapeHtml(i.localize(`${K}.MAKE_DOUBLE`))}</a>`);
+    }
+  }
+  const note = formula ? usageNote(derived.uses.get(uuid), key, targets, derived.leftover.get(uuid) ?? 0) : '';
+  if (note) parts.push(`<span class="afl-usage">${escapeHtml(note)}</span>`);
+  if (!parts.length) return;
+  const extra = document.createElement('div');
+  extra.className = 'afl-row-extra';
+  extra.dataset.uuid = uuid;
+  extra.innerHTML = parts.join('');
+  const summary = row.querySelector(':scope > .item-summary');
+  if (summary) row.insertBefore(extra, summary);
+  else row.appendChild(extra);
+}
+
+function bindDrop(actor, abilitySlug, section) {
+  const targetKey = section.dataset.target;
+  const zones = section.dataset.kind === LOADOUT_KINDS.COAT || section.dataset.kind === LOADOUT_KINDS.INJECT
+    ? Array.from(section.querySelectorAll('.afl-slot'))
+    : [section];
+  for (const zone of zones) {
+    zone.addEventListener('dragover', event => {
+      event.preventDefault();
+      zone.classList.add('afl-drop-over');
+    });
+    zone.addEventListener('dragleave', event => {
+      if (!zone.contains(event.relatedTarget)) zone.classList.remove('afl-drop-over');
+    });
+    zone.addEventListener('drop', async event => {
+      zone.classList.remove('afl-drop-over');
+      const data = readDragData(event);
+      const uuid = formulaUuidFromDrag(data);
+      if (!uuid) return;
+      // Keep PF2e from also preparing or re-sorting the formula.
+      event.preventDefault();
+      event.stopPropagation();
+      await dropFormula(actor, data.ability || abilitySlug, targetKey, zone.dataset.slot ?? null, uuid);
+    });
+  }
+}
+
+/** Prepare the dropped formula if needed, then send it to the section it was dropped on. */
+export async function dropFormula(actor, abilitySlug, targetKey, slotKey, uuid) {
+  const i = game.i18n;
+  const ability = actor.crafting?.abilities?.get?.(abilitySlug);
+  if (!ability) return false;
+  const item = await fromUuid(uuid);
+  if (!item) return false;
+  if (targetKey !== NOT_APPLIED && !isInjuryPoisonItem(item)) {
+    ui.notifications.warn(i.format(`${K}.NOT_INJURY_POISON`, { name: item.name }));
+    return false;
+  }
+  const prepared = (await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid);
+  if (!prepared) {
+    if (!ability.canCraft(item)) return false;
+    await ability.prepareFormula(uuid);
+  }
+
+  const plan = PoisonLoadoutService.getPlan(actor);
+  if (slotKey) {
+    let slot = plan.slots.find(s => s.target === targetKey);
+    if (!slot) plan.slots.push(slot = { target: targetKey, a: null, b: null, saveType: null });
+    slot[slotKey] = uuid;
+  } else {
+    const existing = plan.assignments.find(a => a.uuid === uuid);
+    plan.assignments = plan.assignments.filter(a => a.uuid !== uuid);
+    if (targetKey !== NOT_APPLIED) {
+      const keepPartner = existing?.target === targetKey;
+      plan.assignments.push({
+        uuid,
+        target: targetKey,
+        partner: keepPartner ? existing.partner : null,
+        saveType: keepPartner ? existing.saveType : null,
+      });
+    }
+  }
+  await PoisonLoadoutService.savePlan(actor, plan);
+  return true;
+}
+
+function bindAlchemyControls(actor, container, poisons) {
+  const update = async mutate => {
+    const plan = PoisonLoadoutService.getPlan(actor);
+    if (mutate(plan) === false) return;
+    await PoisonLoadoutService.savePlan(actor, plan);
   };
-  const available = (next, uuid) => unassignedCounts(poisons, next).get(uuid) ?? 0;
-  const targetOf = element => element.closest('[data-target]')?.dataset.target;
+  const targetOf = element => element.closest('.afl-section')?.dataset.target;
 
-  panel.querySelector('[data-afl="toggle-crafted"]')?.addEventListener('change', event => save(next => {
-    next.showCraftedShuriken = event.currentTarget.checked;
+  container.querySelector('[data-afl="toggle-crafted"]')?.addEventListener('change', event => update(plan => {
+    plan.showCraftedShuriken = event.currentTarget.checked;
   }));
 
-  panel.querySelector('[data-afl="apply"]')?.addEventListener('click', async () => {
+  container.querySelector('[data-afl="apply"]')?.addEventListener('click', async () => {
     await PoisonLoadoutService.reconcile(actor);
     ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });
 
-  for (const select of panel.querySelectorAll('[data-afl="slot"]')) {
-    select.addEventListener('change', event => save(next => {
-      const target = targetOf(select);
-      let slot = next.slots.find(s => s.target === target);
-      if (!slot) next.slots.push(slot = { target, a: null, b: null, saveType: null });
-      slot[select.dataset.slot] = event.currentTarget.value || null;
-      const first = poisons.find(f => f.uuid === slot.a);
-      const second = poisons.find(f => f.uuid === slot.b);
-      if (first && second && ![first.saveType, second.saveType].includes(slot.saveType)) slot.saveType = first.saveType;
-    }));
-  }
-
-  panel.querySelector('[data-afl="slot-save"]')?.addEventListener('change', event => save(next => {
-    const slot = next.slots.find(s => s.target === targetOf(event.currentTarget));
-    if (!slot) return false;
-    slot.saveType = event.currentTarget.value;
-  }));
-
-  for (const select of panel.querySelectorAll('[data-afl="add-pool"]')) {
-    select.addEventListener('change', event => save(next => {
-      const uuid = event.currentTarget.value;
-      if (!uuid || available(next, uuid) <= 0) return false;
-      const target = targetOf(select);
-      const pool = next.pools.find(p => p.target === target && p.uuid === uuid);
-      if (pool) pool.count += 1;
-      else next.pools.push({ target, uuid, count: 1 });
-    }));
-  }
-
-  for (const row of panel.querySelectorAll('.afl-row[data-uuid]')) {
-    const target = targetOf(row);
-    const uuid = row.dataset.uuid;
-    const find = next => next.pools.find(p => p.target === target && p.uuid === uuid);
-    row.querySelector('[data-afl="inc"]')?.addEventListener('click', () => save(next => {
-      if (available(next, uuid) <= 0) return false;
-      find(next).count += 1;
-    }));
-    row.querySelector('[data-afl="dec"]')?.addEventListener('click', () => save(next => {
-      find(next).count -= 1;
-    }));
-    row.querySelector('[data-afl="make-double"]')?.addEventListener('click', async () => {
-      const choice = await promptDoublePartner(actor, poisons, uuid, plan, target);
-      if (!choice) return;
-      await save(next => {
-        const pool = find(next);
-        if (pool) pool.count -= 1;
-        const double = next.doubles.find(d => d.target === target && d.a === uuid && d.b === choice.partner && d.saveType === choice.saveType);
-        if (double) double.count += 1;
-        else next.doubles.push({ id: foundry.utils.randomID(), target, a: uuid, b: choice.partner, saveType: choice.saveType, count: 1 });
-        if (available(next, uuid) < 0 || available(next, choice.partner) < 0) return false;
+  for (const button of container.querySelectorAll('[data-afl="clear-slot"]')) {
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      update(plan => {
+        const slot = plan.slots.find(s => s.target === targetOf(button));
+        if (!slot) return false;
+        slot[button.closest('.afl-slot').dataset.slot] = null;
       });
     });
   }
 
-  for (const row of panel.querySelectorAll('.afl-row[data-double-id]')) {
-    const id = row.dataset.doubleId;
-    const find = next => next.doubles.find(d => d.id === id);
-    row.querySelector('[data-afl="double-inc"]')?.addEventListener('click', () => save(next => {
-      const double = find(next);
-      double.count += 1;
-      if (available(next, double.a) < 0 || available(next, double.b) < 0) return false;
-    }));
-    row.querySelector('[data-afl="double-dec"]')?.addEventListener('click', () => save(next => {
-      find(next).count -= 1;
-    }));
+  container.querySelector('[data-afl="slot-save"]')?.addEventListener('change', event => update(plan => {
+    const slot = plan.slots.find(s => s.target === targetOf(event.currentTarget));
+    if (!slot) return false;
+    slot.saveType = event.currentTarget.value;
+  }));
+
+  for (const button of container.querySelectorAll('[data-afl="clear-partner"]')) {
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const uuid = button.closest('.afl-row-extra').dataset.uuid;
+      update(plan => {
+        const assignment = plan.assignments.find(a => a.uuid === uuid);
+        if (!assignment) return false;
+        assignment.partner = null;
+        assignment.saveType = null;
+      });
+    });
+  }
+
+  for (const button of container.querySelectorAll('[data-afl="make-double"]')) {
+    button.addEventListener('click', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const uuid = button.closest('.afl-row-extra').dataset.uuid;
+      const choice = await promptDoublePartner(actor, poisons, uuid);
+      if (!choice) return;
+      await update(plan => {
+        const assignment = plan.assignments.find(a => a.uuid === uuid);
+        if (!assignment) return false;
+        assignment.partner = choice.partner;
+        assignment.saveType = choice.saveType;
+      });
+    });
   }
 }
 
 /** Pick the second poison (and the save, when the two differ) for a Double Poison. */
-async function promptDoublePartner(actor, poisons, uuid, plan, target) {
+async function promptDoublePartner(actor, poisons, uuid) {
   const i = game.i18n;
   const first = poisons.find(f => f.uuid === uuid);
   if (!first) return null;
-  // The first poison's dose comes from this row; the partner needs a dose of its own.
-  const next = JSON.parse(JSON.stringify(plan));
-  const pool = next.pools.find(p => p.target === target && p.uuid === uuid);
-  if (pool) pool.count -= 1;
-  const unassigned = unassignedCounts(poisons, next);
-  const partners = poisons.filter(formula =>
-    (unassigned.get(formula.uuid) ?? 0) - (formula.uuid === uuid ? 1 : 0) > 0 &&
-    !PoisonLoadoutService.doublePoisonProblem(actor, first, formula)
-  );
   const firstProblem = PoisonLoadoutService.doublePoisonProblem(actor, first, first);
   if (firstProblem) {
     ui.notifications.warn(PoisonLoadoutService.describeProblem(firstProblem));
     return null;
   }
+  const partners = poisons.filter(formula =>
+    (formula.uuid !== uuid || formula.quantity >= 2) &&
+    !PoisonLoadoutService.doublePoisonProblem(actor, first, formula)
+  );
   if (!partners.length) {
     ui.notifications.warn(i.localize(`${K}.NO_PARTNERS`));
     return null;
@@ -388,7 +523,8 @@ async function promptDoublePartner(actor, poisons, uuid, plan, target) {
       <p>${escapeHtml(i.format(`${K}.DOUBLE_PROMPT`, { poisonName: first.name }))}</p>
       <select name="partner" style="width: 100%">
         ${partners.map(formula => `<option value="${escapeHtml(formula.uuid)}">${escapeHtml(formula.name)} (${escapeHtml(saveLabel(formula.saveType))})</option>`).join('')}
-      </select>`,
+      </select>
+      <p class="hint">${escapeHtml(i.localize(`${K}.DOUBLE_HINT`))}</p>`,
     ok: {
       label: i.localize(`${K}.DOUBLE_CONFIRM`),
       callback: (_event, button) => button.form.elements.partner.value,
@@ -400,9 +536,10 @@ async function promptDoublePartner(actor, poisons, uuid, plan, target) {
   const second = poisons.find(f => f.uuid === partner);
   let saveType = first.saveType;
   if (second && second.saveType !== first.saveType) {
-    const firstData = { name: first.name, saveType: first.saveType };
-    const secondData = { name: second.name, saveType: second.saveType };
-    saveType = await WeaponCoatingService._chooseDoublePoisonSaveType(firstData, secondData);
+    saveType = await WeaponCoatingService._chooseDoublePoisonSaveType(
+      { name: first.name, saveType: first.saveType },
+      { name: second.name, saveType: second.saveType },
+    );
     if (!saveType || saveType === 'cancel') return null;
   }
   return { partner, saveType };
