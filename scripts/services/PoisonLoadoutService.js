@@ -798,6 +798,47 @@ export class PoisonLoadoutService {
   }
 
   /**
+   * The Mythic Points bakeOpus would spend: { mythic, prima, total, points }. Before daily
+   * crafting (`crafted` false) every planned dose counts, since yesterday's items expire;
+   * afterwards only what is not baked into today's items yet.
+   */
+  static async opusCost(actor, { crafted = false } = {}) {
+    const plan = this.getPlan(actor);
+    const cost = { mythic: 0, prima: 0, total: 0, points: MagnumOpusService.mythicPoints(actor) };
+    if (!plan.opus.length || !MagnumOpusService.hasMagnumOpus(actor)) return cost;
+    const formulas = await this._preparedItemsByUuid(actor);
+    const isMythic = item => !!MagnumOpusService.itemOpus(item).mythicDC;
+    const itemsOf = uuid => this._items(actor).filter(item => isTemporary(item) && !this.isDoublePoisonItem(item) &&
+      item.type !== 'backpack' && itemMatchesFormula(item, formulas.get(uuid)) && quantityOf(item) > 0);
+
+    if (Number.isFinite(MagnumOpusService.mythicClassDC(actor)) && MagnumOpusService.canMythicDC(actor)) {
+      for (const entry of plan.opus.filter(o => o.mythic > 0)) {
+        const formula = formulas.get(entry.uuid);
+        if (!formula || !MagnumOpusService.hasSave(formula.item)) continue;
+        if (!crafted) {
+          cost.mythic += Math.min(entry.mythic, formula.quantity);
+          continue;
+        }
+        const items = itemsOf(entry.uuid);
+        const have = items.filter(isMythic).reduce((sum, item) => sum + quantityOf(item), 0);
+        const total = items.filter(item => isMythic(item) || !opusOf(item).primaMateria).reduce((sum, item) => sum + quantityOf(item), 0);
+        cost.mythic += Math.max(0, Math.min(entry.mythic, total) - have);
+      }
+    }
+
+    const limit = MagnumOpusService.primaMateriaLimit(actor);
+    let active = crafted ? this._items(actor).filter(item => isTemporary(item) && MagnumOpusService.itemOpus(item).primaMateria).length : 0;
+    for (const entry of plan.opus.filter(o => o.primaMateria)) {
+      if (!formulas.has(entry.uuid) || active >= limit) continue;
+      if (crafted && (!itemsOf(entry.uuid).length || itemsOf(entry.uuid).some(item => opusOf(item).primaMateria))) continue;
+      cost.prima += 1;
+      active += 1;
+    }
+    cost.total = cost.mythic + cost.prima;
+    return cost;
+  }
+
+  /**
    * Bake the plan's Magnum Opus toggles into today's crafted items, a Mythic Point each:
    * Mythic Powerful Alchemy sets the formula's whole batch to the mythic class DC; Prima
    * Materia goes on one dose, split off and named for it, up to the albedo/rubedo limit.

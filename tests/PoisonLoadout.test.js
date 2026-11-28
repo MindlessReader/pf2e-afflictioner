@@ -12,7 +12,7 @@ import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.j
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
 import { MagnumOpusService } from '../scripts/services/MagnumOpusService.js';
 import { FeatModifierService } from '../scripts/services/FeatModifierService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpus, toggleMythic } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpus, toggleMythic, wrapDailyCrafting } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -1182,6 +1182,51 @@ describe('Magnum Opus at daily crafting', () => {
     expect(mythicRow.previousElementSibling.dataset.itemUuid).toBe(CLUBHEAD.uuid);
     for (const f of ALL) delete f.item.system.description;
   });
+  test('daily crafting says up front how many Mythic Points Magnum Opus will spend', async () => {
+    const { actor } = opusActor({ points: 2, rollOptions: [] });
+    for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
+    await PoisonLoadoutService.savePlan(actor, { opus: [{ uuid: MAGE_BANE.uuid, mythic: 2 }, { uuid: CLUBHEAD.uuid, primaMateria: true }] });
+    expect(await PoisonLoadoutService.opusCost(actor)).toEqual({ mythic: 2, prima: 1, total: 3, points: 2 });
+
+    const confirm = jest.fn(async () => false);
+    global.foundry = { applications: { api: { DialogV2: { confirm } } } };
+    const perform = jest.fn(async function () { this.actor.flags.pf2e = { dailyCraftingComplete: true }; return 'crafted'; });
+    class Crafting {}
+    Crafting.prototype.performDailyCrafting = perform;
+    Object.setPrototypeOf(actor.crafting, Crafting.prototype);
+    actor.crafting.actor = actor;
+    game.actors = [actor];
+    wrapDailyCrafting();
+
+    expect(await actor.crafting.performDailyCrafting()).toBeNull();
+    expect(perform).not.toHaveBeenCalled();
+    expect(confirm.mock.calls[0][0].content).toContain('COST_CONFIRM');
+    expect(confirm.mock.calls[0][0].content).toContain('COST_SHORT:1');
+
+    confirm.mockResolvedValue(true);
+    addItem(actor, withCheck(MAGE_BANE), 4);
+    addItem(actor, withCheck(CLUBHEAD), 2);
+    perform.mockImplementation(async function () { this.actor.flags.pf2e = { dailyCraftingComplete: true }; return 'crafted'; });
+    expect(await actor.crafting.performDailyCrafting()).toBe('crafted');
+    expect(actor.system.resources.mythicPoints.value).toBe(0);
+    expect(await PoisonLoadoutService.opusCost(actor, { crafted: true })).toMatchObject({ mythic: 0, prima: 1, total: 1 });
+
+    delete global.foundry;
+    delete game.actors;
+    for (const f of ALL) delete f.item.system.description;
+  });
+
+  test('the Green Needle only takes a second poison that makes a legal Double Poison', async () => {
+    const { actor } = setupVerana();
+    actor._items = actor._items.filter(item => item.system?.slug !== 'double-poison');
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', CERULEAN.uuid)).toBe(true);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', OBLIVION.uuid)).toBe(false);
+    expect(ui.notifications.warn).toHaveBeenCalledWith('PF2E_AFFLICTIONER.LOADOUT.PROBLEM_NO_FEAT');
+    expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: CERULEAN.uuid }]);
+  });
+
   test('a poison cannot be doubled with its own mythic stack, on the needle or with 2×', async () => {
     const { actor } = opusActor();
     await PoisonLoadoutService.savePlan(actor, {

@@ -58,6 +58,25 @@ export function registerPoisonLoadoutHooks() {
 }
 
 /**
+ * Ask before daily crafting (or Apply now) spends Mythic Points on Magnum Opus, saying how many
+ * and how many short Verana is. True when there is nothing to spend or the player goes ahead.
+ */
+export async function confirmOpusCost(actor, { crafted }) {
+  const cost = await PoisonLoadoutService.opusCost(actor, { crafted });
+  if (!cost.total) return true;
+  const i = game.i18n;
+  let content = `<p>${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.COST_CONFIRM', cost))}</p>`;
+  if (cost.total > cost.points) {
+    content += `<p><strong>${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.COST_SHORT', { short: cost.total - cost.points }))}</strong></p>`;
+  }
+  return !!(await foundry.applications.api.DialogV2.confirm({
+    window: { title: i.localize('PF2E_AFFLICTIONER.OPUS.TITLE') },
+    content,
+    rejectClose: false,
+  }));
+}
+
+/**
  * PF2e has no hook after daily crafting, so the CharacterCrafting prototype is patched: once
  * Perform Daily Crafting adds the day's items, the loadout plan sorts them into containers.
  */
@@ -69,6 +88,7 @@ export function wrapDailyCrafting() {
   const perform = proto.performDailyCrafting;
   proto.performDailyCrafting = async function (...args) {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
+    if (!wasComplete && this.actor && !(await confirmOpusCost(this.actor, { crafted: false }))) return null;
     const result = await perform.apply(this, args);
     if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.needsDailyWork(this.actor)) {
       try {
@@ -734,6 +754,14 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = 
       ui.notifications.warn(i.format(`${K}.SECTION_FULL`, { count: limit }));
       return false;
     }
+    // A second coating only goes on as a Double Poison, so the two have to be a legal one.
+    const other = targetKind(targetKey) === LOADOUT_KINDS.COAT ? plan.doses.find(d => d.target === targetKey) : null;
+    const first = other && (before.find(f => f.uuid === other.uuid) ?? await fromUuid(baseUuidOf(other.uuid)));
+    const problem = first ? PoisonLoadoutService.doublePoisonProblem(actor, first, before.find(f => f.uuid === uuid) ?? item) : null;
+    if (problem) {
+      ui.notifications.warn(PoisonLoadoutService.describeProblem(problem));
+      return false;
+    }
   }
 
   if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === base)) {
@@ -889,6 +917,7 @@ function bindEntryControls(actor, controls) {
   controls.querySelector('[data-afl="apply"]')?.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (!(await confirmOpusCost(actor, { crafted: true }))) return;
     await PoisonLoadoutService.prepareDaily(actor);
     ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });

@@ -759,7 +759,9 @@
       "NO_POINTS": "{name}: no Mythic Point left to spend.",
       "BAKED_MYTHIC": "{name}: {count} dose(s) crafted at DC {dc} (mythic proficiency).",
       "BAKED_PRIMA": "{name}: one dose given Prima Materia.",
-      "POINTS_LEFT": "{count} Mythic Point(s) spent, {left} left."
+      "POINTS_LEFT": "{count} Mythic Point(s) spent, {left} left.",
+      "COST_CONFIRM": "This spends {total} Mythic Point(s): {mythic} mythic dose(s) and {prima} Prima Materia. You have {points}.",
+      "COST_SHORT": "That is {short} more than you have: the doses past your points are crafted without Magnum Opus."
     }
   }
 }
