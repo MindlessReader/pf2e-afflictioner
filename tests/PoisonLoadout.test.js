@@ -9,7 +9,7 @@ import {
 import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -94,6 +94,7 @@ function makeActor({ level = 19, feats = ['double-poison'], prepared = [] } = {}
     level,
     flags: {},
     system: { details: { level: { value: level } } },
+    sheet: { render: jest.fn() },
     _items: [],
     get items() {
       const list = [...actor._items];
@@ -179,13 +180,16 @@ function looseNames(actor) {
     .sort();
 }
 
+
 const MAGE_BANE = formula('Mage Bane', 4);
-const CLUBHEAD = formula('Clubhead Poison', 2, { save: 'fortitude' });
-const CERULEAN = formula('Cerulean Scourge', 1, { save: 'fortitude' });
+const CLUBHEAD = formula('Clubhead Poison', 2);
+const CERULEAN = formula('Cerulean Scourge', 1);
 const OBLIVION = formula('Oblivion Essence', 1);
+const SLOUGHING = formula('Sloughing Toxin', 2);
+const ALL = [MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION, SLOUGHING];
 
 function setupVerana() {
-  const actor = makeActor({ prepared: [MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION] });
+  const actor = makeActor({ prepared: [...ALL] });
   const shuriken = addItem(actor, {
     _id: 'shuriken',
     type: 'weapon',
@@ -202,18 +206,29 @@ function setupVerana() {
 }
 
 function craftDailyPoisons(actor) {
-  for (const f of [MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION]) addItem(actor, poisonSource(f.item.name, { save: f.item.system.save }), f.quantity);
+  for (const f of ALL) addItem(actor, poisonSource(f.item.name, { save: f.item.system.save }), f.quantity);
 }
 
-// Slots take their doses first (Clubhead 1, Cerulean 1, Oblivion 1), then Mage Bane pairs with
-// the last Clubhead and its other 3 doses go on the shuriken.
+// Shuriken: Mage Bane (4) paired with Clubhead (2) = 2 Double Poisons + 2 Mage Bane.
+// Coating: Cerulean + Oblivion = 1 Double Poison. Injection: 1 Sloughing Toxin, 1 left over.
 const fullPlan = {
-  assignments: [{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken', partner: CLUBHEAD.uuid, saveType: 'fortitude' }],
-  slots: [
-    { target: 'coat:needle', a: CLUBHEAD.uuid, b: CERULEAN.uuid, saveType: 'fortitude' },
-    { target: 'inject:needle', a: OBLIVION.uuid },
+  assignments: [
+    { uuid: MAGE_BANE.uuid, target: 'pool:shuriken' },
+    { uuid: CLUBHEAD.uuid, target: 'pool:shuriken' },
+    { uuid: CERULEAN.uuid, target: 'coat:needle' },
+    { uuid: OBLIVION.uuid, target: 'coat:needle' },
+    { uuid: SLOUGHING.uuid, target: 'inject:needle' },
   ],
+  pairs: [{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude' }],
 };
+
+async function loadedVerana() {
+  const setup = setupVerana();
+  await PoisonLoadoutService.savePlan(setup.actor, fullPlan);
+  craftDailyPoisons(setup.actor);
+  await PoisonLoadoutService.reconcile(setup.actor);
+  return setup;
+}
 
 beforeEach(() => {
   nextId = 1;
@@ -252,32 +267,39 @@ describe('dose effects', () => {
 });
 
 describe('plan bookkeeping', () => {
-  test('slots take one dose first, partners pair up, the rest goes to the assigned target', () => {
-    const derived = derivePlan(normalizePlan(fullPlan), [MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION]);
+  test('sections turn into dose counts', () => {
+    const derived = derivePlan(normalizePlan(fullPlan), ALL);
     expect(derived.slots).toEqual([
-      { target: 'coat:needle', a: CLUBHEAD.uuid, b: CERULEAN.uuid, saveType: 'fortitude' },
-      { target: 'inject:needle', a: OBLIVION.uuid, b: null, saveType: null },
+      { target: 'coat:needle', a: CERULEAN.uuid, b: OBLIVION.uuid, saveType: null },
+      { target: 'inject:needle', a: SLOUGHING.uuid, b: null, saveType: null },
     ]);
-    expect(derived.doubles).toEqual([expect.objectContaining({ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, count: 1 })]);
-    expect(derived.pools).toEqual([{ target: 'pool:shuriken', uuid: MAGE_BANE.uuid, count: 3 }]);
-    expect(derived.uses.get(CLUBHEAD.uuid)).toEqual([
-      { target: 'coat:needle', kind: 'slot', count: 1 },
-      { target: 'pool:shuriken', kind: 'double', count: 1 },
-    ]);
-    expect([...derived.leftover.values()]).toEqual([0, 0, 0, 0]);
+    expect(derived.doubles).toEqual([expect.objectContaining({ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, count: 2 })]);
+    expect(derived.pools).toEqual([{ target: 'pool:shuriken', uuid: MAGE_BANE.uuid, count: 2 }]);
+    expect(derived.leftover.get(SLOUGHING.uuid)).toBe(1);
+    expect(derived.leftover.get(CLUBHEAD.uuid)).toBe(0);
   });
 
-  test('unassigned doses stay in the inventory and a slot without a dose is dropped', () => {
-    const derived = derivePlan(normalizePlan({
-      slots: [{ target: 'inject:needle', a: 'Compendium.missing' }, { target: 'coat:needle', a: CERULEAN.uuid }],
-    }), [MAGE_BANE, CERULEAN]);
-    expect(derived.slots).toEqual([{ target: 'coat:needle', a: CERULEAN.uuid, b: null, saveType: null }]);
-    expect(derived.leftover.get(MAGE_BANE.uuid)).toBe(4);
+  test('a formula is in one section, and a pair needs both poisons in its section', () => {
+    const plan = normalizePlan({
+      assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'a', target: 'coat:y' }, { uuid: 'b', target: 'coat:y' }, { target: 't' }],
+      pairs: [{ target: 'pool:x', a: 'a', b: 'b' }, { target: 'coat:y', a: 'b', b: 'b' }],
+    });
+    expect(plan).toEqual({ assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'b', target: 'coat:y' }], pairs: [], showCraftedShuriken: false });
   });
 
-  test('normalizePlan drops empty entries and duplicate assignments', () => {
-    const plan = normalizePlan({ assignments: [{ uuid: 'u', target: 't' }, { uuid: 'u', target: 'x' }, { target: 't' }], slots: [{ target: 't' }] });
-    expect(plan).toEqual({ assignments: [{ uuid: 'u', target: 't', partner: null, saveType: null }], slots: [], showCraftedShuriken: false });
+  test('plans saved by the earlier slot layout carry over', () => {
+    const plan = normalizePlan({
+      assignments: [{ uuid: 'mb', target: 'pool:s', partner: 'cl', saveType: 'reflex' }, { uuid: 'cl', target: 'pool:s' }],
+      slots: [{ target: 'coat:n', a: 'ce', b: 'ob', saveType: 'will' }, { target: 'inject:n', a: 'sl' }],
+    });
+    expect(plan.assignments).toEqual([
+      { uuid: 'ce', target: 'coat:n' }, { uuid: 'ob', target: 'coat:n' }, { uuid: 'sl', target: 'inject:n' },
+      { uuid: 'mb', target: 'pool:s' }, { uuid: 'cl', target: 'pool:s' },
+    ]);
+    expect(plan.pairs).toEqual([
+      { target: 'coat:n', a: 'ce', b: 'ob', saveType: 'will' },
+      { target: 'pool:s', a: 'mb', b: 'cl', saveType: 'reflex' },
+    ]);
   });
 
   test('Double Poison needs the feat and poisons at least 2 levels lower', () => {
@@ -291,36 +313,30 @@ describe('plan bookkeeping', () => {
 
 describe('reconcile', () => {
   test('sorts the day\'s poisons into weapon containers by the plan', async () => {
-    const { actor } = setupVerana();
-    await PoisonLoadoutService.savePlan(actor, fullPlan);
-    craftDailyPoisons(actor);
-
-    await PoisonLoadoutService.reconcile(actor);
+    const { actor } = await loadedVerana();
 
     expect(contentsOf(actor, 'pool:shuriken')).toEqual([
-      'Double Poison: Mage Bane + Clubhead Poison×1',
-      'Mage Bane×3',
+      'Double Poison: Mage Bane + Clubhead Poison×2',
+      'Mage Bane×2',
     ]);
-    expect(contentsOf(actor, 'coat:needle')).toEqual(['Double Poison: Clubhead Poison + Cerulean Scourge×1']);
-    expect(contentsOf(actor, 'inject:needle')).toEqual(['Oblivion Essence×1']);
-    expect(looseNames(actor)).toEqual([]);
+    expect(contentsOf(actor, 'coat:needle')).toEqual(['Double Poison: Cerulean Scourge + Oblivion Essence×1']);
+    expect(contentsOf(actor, 'inject:needle')).toEqual(['Sloughing Toxin×1']);
+    expect(looseNames(actor)).toEqual(['Sloughing Toxin×1']);
 
     const containers = PoisonLoadoutService.getContainers(actor);
     expect(containers).toHaveLength(3);
-    for (const container of containers) expect(container.system.bulk).toMatchObject({ value: 0, ignored: 10 });
+    for (const container of containers) expect(container.system).toMatchObject({ stowing: true, bulk: { value: 0, ignored: 10 } });
 
     const double = PoisonLoadoutService.getContainerContents(actor, PoisonLoadoutService.getContainer(actor, 'coat:needle'))[0];
     const data = double.flags[MODULE_ID].doublePoison;
     expect(data.afflictionData.doublePoison).toBe(true);
     expect(data.afflictionData.traits).toEqual(expect.arrayContaining(['infused', 'injury', 'poison']));
     expect(double.system.temporary).toBe(true);
+    expect(double.system.equipped.carryType).toBe('stowed');
   });
 
   test('running it again changes nothing', async () => {
-    const { actor } = setupVerana();
-    await PoisonLoadoutService.savePlan(actor, fullPlan);
-    craftDailyPoisons(actor);
-    await PoisonLoadoutService.reconcile(actor);
+    const { actor } = await loadedVerana();
     const before = actor._items.map(item => `${item.id}:${item.system.containerId}:${item.system.quantity}`).sort();
 
     await PoisonLoadoutService.reconcile(actor);
@@ -329,22 +345,19 @@ describe('reconcile', () => {
   });
 
   test('doses the plan no longer wants go back to the inventory, doubles split', async () => {
-    const { actor } = setupVerana();
-    await PoisonLoadoutService.savePlan(actor, fullPlan);
-    craftDailyPoisons(actor);
-    await PoisonLoadoutService.reconcile(actor);
+    const { actor } = await loadedVerana();
 
-    await PoisonLoadoutService.savePlan(actor, { ...fullPlan, assignments: [] });
+    await PoisonLoadoutService.savePlan(actor, { ...fullPlan, assignments: fullPlan.assignments.filter(a => a.target !== 'pool:shuriken') });
     await PoisonLoadoutService.reconcile(actor);
 
     expect(contentsOf(actor, 'pool:shuriken')).toEqual([]);
-    expect(looseNames(actor)).toEqual(['Clubhead Poison×1', 'Mage Bane×4']);
+    expect(looseNames(actor)).toEqual(['Clubhead Poison×2', 'Mage Bane×4', 'Sloughing Toxin×1']);
   });
 
   test('a Double Poison over the level limit is skipped with a warning', async () => {
     const actor = makeActor({ level: 13, prepared: [MAGE_BANE, CLUBHEAD] });
     addItem(actor, { _id: 'needle', type: 'weapon', name: 'Green Needle', system: { slug: 'green-needle', traits: { value: ['injection'] } } }, 1);
-    await PoisonLoadoutService.savePlan(actor, { slots: [{ target: 'coat:needle', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude' }] });
+    await PoisonLoadoutService.savePlan(actor, { assignments: [{ uuid: MAGE_BANE.uuid, target: 'coat:needle' }, { uuid: CLUBHEAD.uuid, target: 'coat:needle' }] });
     addItem(actor, poisonSource('Mage Bane'), 4);
     addItem(actor, poisonSource('Clubhead Poison'), 2);
 
@@ -360,7 +373,8 @@ describe('reconcile', () => {
     addItem(actor, poisonSource('Mage Bane', { temporary: false }), 3);
     await PoisonLoadoutService.reconcile(actor);
     const container = PoisonLoadoutService.getContainer(actor, 'pool:shuriken');
-    addItem(actor, { ...poisonSource('Blackened Venom', { temporary: false }), system: { ...poisonSource('Blackened Venom', { temporary: false }).system, containerId: container.id } }, 1);
+    const venom = poisonSource('Blackened Venom', { temporary: false });
+    addItem(actor, { ...venom, system: { ...venom.system, containerId: container.id } }, 1);
 
     await PoisonLoadoutService.reconcile(actor);
 
@@ -370,18 +384,15 @@ describe('reconcile', () => {
 });
 
 describe('thrown Strikes', () => {
-  async function loadedVerana() {
-    const setup = setupVerana();
-    await PoisonLoadoutService.savePlan(setup.actor, fullPlan);
-    craftDailyPoisons(setup.actor);
-    await PoisonLoadoutService.reconcile(setup.actor);
+  async function selectMageBane() {
+    const setup = await loadedVerana();
     const mageBane = PoisonLoadoutService.getPoolDoses(setup.actor, setup.shuriken).find(item => item.name === 'Mage Bane');
     await PoisonLoadoutService.selectDose(setup.shuriken, mageBane);
     return setup;
   }
 
   test('a hit spends the dose and the shuriken; the coating goes to the hit flow', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
 
     const result = await PoisonLoadoutService.resolveStrike(actor, shuriken, 'success', { messageId: 'm1' });
 
@@ -389,30 +400,31 @@ describe('thrown Strikes', () => {
     expect(result.coating.poisonName).toBe('Mage Bane');
     expect(result.coating.afflictionData.name).toBe('Mage Bane');
     expect(shuriken.system.quantity).toBe(99);
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×1');
     expect(PoisonLoadoutService.getThrownState(shuriken)).toMatchObject({ count: 1, coated: [] });
   });
 
   test('a miss keeps the coated shuriken for the bandolier, retrieve brings both back', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
 
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm1' });
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'success', { messageId: 'm2' });
     expect(shuriken.system.quantity).toBe(98);
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×1');
+    expect(PoisonLoadoutService.getPoolDoses(actor, shuriken).map(i => i.name)).not.toContain('Mage Bane');
+    expect(PoisonLoadoutService.getSelectedDose(actor, shuriken)).toBeNull();
 
     const result = await PoisonLoadoutService.retrieveThrown(actor);
 
     expect(result).toEqual({ returned: 2, coated: 1 });
     expect(shuriken.system.quantity).toBe(100);
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×1');
     expect(PoisonLoadoutService.getSelectedDose(actor, shuriken)?.name).toBe('Mage Bane');
     expect(PoisonLoadoutService.getThrownState(shuriken)).toMatchObject({ count: 0, coated: [] });
     expect(ChatMessage.create).toHaveBeenCalledTimes(1);
   });
 
   test('the same attack message is only counted once', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
 
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm1' });
     const again = await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm1' });
@@ -423,7 +435,7 @@ describe('thrown Strikes', () => {
   });
 
   test('a reroll from a miss to a hit spends the pending dose instead', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
 
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm1' });
     const reroll = await PoisonLoadoutService.resolveStrike(actor, shuriken, 'success', { messageId: 'm2', isReroll: true });
@@ -432,28 +444,27 @@ describe('thrown Strikes', () => {
     expect(reroll.coating.poisonName).toBe('Mage Bane');
     expect(shuriken.system.quantity).toBe(99);
     expect(PoisonLoadoutService.getThrownState(shuriken)).toMatchObject({ count: 1, coated: [] });
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×1');
   });
 
   test('a reroll from a hit to a miss puts the dose back on the shuriken', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
 
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'success', { messageId: 'm1' });
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm2', isReroll: true });
 
     expect(PoisonLoadoutService.getThrownState(shuriken).coated).toHaveLength(1);
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×1');
   });
 
   test('throws without a selected poison still count for the bandolier', async () => {
     const { actor, shuriken } = await loadedVerana();
-    await PoisonLoadoutService.selectDose(shuriken, null);
 
     const result = await PoisonLoadoutService.resolveStrike(actor, shuriken, 'success', { messageId: 'm1' });
 
     expect(result).toBeNull();
     expect(shuriken.system.quantity).toBe(99);
-    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×3');
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
   });
 
   test('a Double Poison dose carries the merged affliction', async () => {
@@ -465,11 +476,11 @@ describe('thrown Strikes', () => {
 
     expect(result.coating.afflictionData.name).toBe('Double Poison: Mage Bane + Clubhead Poison');
     expect(result.coating.afflictionData.componentPoisons).toHaveLength(2);
-    expect(PoisonLoadoutService.getPoolDoses(actor, shuriken).some(item => PoisonLoadoutService.isDoublePoisonItem(item))).toBe(false);
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Double Poison: Mage Bane + Clubhead Poison×1');
   });
 
   test('resting picks up thrown shuriken and drops their expired coatings', async () => {
-    const { actor, shuriken } = await loadedVerana();
+    const { actor, shuriken } = await selectMageBane();
     await PoisonLoadoutService.resolveStrike(actor, shuriken, 'failure', { messageId: 'm1' });
 
     await PoisonLoadoutService.collectAfterRest(actor);
@@ -480,16 +491,8 @@ describe('thrown Strikes', () => {
 });
 
 describe('Green Needle', () => {
-  async function loadedNeedle() {
-    const setup = setupVerana();
-    await PoisonLoadoutService.savePlan(setup.actor, fullPlan);
-    craftDailyPoisons(setup.actor);
-    await PoisonLoadoutService.reconcile(setup.actor);
-    return setup;
-  }
-
   test('a miss leaves the coating, a hit spends it', async () => {
-    const { actor, needle } = await loadedNeedle();
+    const { actor, needle } = await loadedVerana();
 
     const miss = await PoisonLoadoutService.resolveStrike(actor, needle, 'failure', { messageId: 'm1' });
     expect(miss.effect).toBe(DOSE_EFFECT.STAYS);
@@ -502,10 +505,10 @@ describe('Green Needle', () => {
   });
 
   test('the loaded injection is read from its container and used up once', async () => {
-    const { actor, needle } = await loadedNeedle();
+    const { actor, needle } = await loadedVerana();
 
     const injection = PoisonLoadoutService.getLoadedInjection(actor, needle);
-    expect(injection.poisonName).toBe('Oblivion Essence');
+    expect(injection.poisonName).toBe('Sloughing Toxin');
 
     await PoisonLoadoutService.consumeLoadoutItem(actor, injection.loadoutItemId);
     expect(PoisonLoadoutService.getLoadedInjection(actor, needle)).toBeNull();
@@ -534,10 +537,7 @@ describe('Greater Field Discovery spray', () => {
 
 describe('attack roll messages', () => {
   async function setupAttack() {
-    const setup = setupVerana();
-    await PoisonLoadoutService.savePlan(setup.actor, fullPlan);
-    craftDailyPoisons(setup.actor);
-    await PoisonLoadoutService.reconcile(setup.actor);
+    const setup = await loadedVerana();
     const mageBane = PoisonLoadoutService.getPoolDoses(setup.actor, setup.shuriken).find(item => item.name === 'Mage Bane');
     await PoisonLoadoutService.selectDose(setup.shuriken, mageBane);
     const target = { id: 'target-1', name: 'Ogre' };
@@ -601,21 +601,31 @@ describe('attack roll messages', () => {
   });
 });
 
-
 describe('character sheet', () => {
-  function sheetRoot(formulas) {
-    const root = document.createElement('form');
-    const rows = formulas.map((f, index) => `
+  function formulaRow(f, index) {
+    return `
       <li class="item formula-item" data-item-uuid="${f.uuid}" data-item-index="${index}" data-ability="advanced-alchemy" data-is-formula>
-        <div class="item-name"><h4 class="name">${f.item.name}</h4></div><div class="item-summary" hidden></div>
-      </li>`).join('');
+        <div class="item-name"><h4 class="name">${f.item.name}</h4></div>
+        <div class="dc"></div><div class="cost"></div>
+        <div class="quantity"><input type="number" data-craft-quantity value="${f.quantity}"></div>
+        <div class="item-controls"><a data-action="craft-item"></a><a data-action="unprepare-formula"></a></div>
+        <div class="item-summary" hidden></div>
+      </li>`;
+  }
+
+  function sheetRoot(formulas, { entryClass = 'crafting-entry item-container alchemical-entry' } = {}) {
+    const root = document.createElement('form');
     root.innerHTML = `
       <div class="tab crafting" data-tab="crafting">
-        <ol class="crafting-entry-list"><li class="crafting-entry item-container" data-container-type="craftingEntryGroup"><ol class="formula-list">
-          <li class="crafting-entry item-container alchemical-entry" data-container-type="craftingEntry" data-ability="advanced-alchemy">
-            <ol class="directory-list item-list formula-list"><li class="formula-header resource"></li>${rows}</ol>
+        <ol class="crafting-entry-list">
+          <li class="${entryClass}" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+            <div class="action-header"><h3>Advanced Alchemy</h3><span class="level">Level 20</span></div>
+            <ol class="directory-list item-list formula-list">
+              ${formulas.map(formulaRow).join('')}
+              <li class="formula-item empty"><a data-action="prepare-formula">Empty Slot</a></li>
+            </ol>
           </li>
-        </ol></li></ol>
+        </ol>
       </div>
       <ol class="strikes-list">
         <li class="strike" data-strike data-action-index="0"><section></section></li>
@@ -626,58 +636,142 @@ describe('character sheet', () => {
   }
 
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const listLayout = root => [...root.querySelectorAll('ol.formula-list > li')].map(li => {
+    if (li.classList.contains('afl-header')) return `# ${li.dataset.aflTarget}`;
+    if (li.classList.contains('afl-placeholder')) return `- ${li.dataset.aflTarget}`;
+    if (li.classList.contains('empty')) return 'empty slot';
+    return `${li.querySelector('h4').textContent} @ ${li.dataset.aflTarget}`;
+  });
 
   afterEach(() => {
     document.body.innerHTML = '';
     delete global.fromUuid;
   });
 
-  test('Advanced Alchemy rows move into their weapon sections with notes', async () => {
+  test('rows stay in PF2e\'s list, grouped under section header rows', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, fullPlan);
-    const root = sheetRoot([MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION]);
+    // Clubhead before Mage Bane in PF2e's order: the pair still shows first poison on top.
+    const root = sheetRoot([CLUBHEAD, CERULEAN, MAGE_BANE, OBLIVION, SLOUGHING]);
 
     await renderAlchemySections(actor, root);
 
-    const section = key => root.querySelector(`.afl-section[data-target="${key}"]`);
-    const rowUuids = key => [...section(key).querySelectorAll('li.formula-item')].map(row => row.dataset.itemUuid);
-    expect(rowUuids('pool:shuriken')).toEqual([MAGE_BANE.uuid]);
-    expect(rowUuids('none')).toEqual([CLUBHEAD.uuid, CERULEAN.uuid, OBLIVION.uuid]);
-    expect(section('pool:shuriken').querySelector('.afl-partner a.content-link').dataset.uuid).toBe(CLUBHEAD.uuid);
+    expect(listLayout(root)).toEqual([
+      '# none',
+      '- none',
+      '# coat:needle',
+      'Cerulean Scourge @ coat:needle',
+      'Oblivion Essence @ coat:needle',
+      '# inject:needle',
+      'Sloughing Toxin @ inject:needle',
+      '# pool:shuriken',
+      'Mage Bane @ pool:shuriken',
+      'Clubhead Poison @ pool:shuriken',
+      'empty slot',
+    ]);
+    expect(root.querySelector('li.crafting-entry').style.getPropertyValue('--controls-width')).toBe('4.5rem');
+  });
 
-    const coatLinks = [...section('coat:needle').querySelectorAll('.afl-slot a.content-link')].map(link => link.dataset.uuid);
-    expect(coatLinks).toEqual([CLUBHEAD.uuid, CERULEAN.uuid]);
-    expect(section('inject:needle').querySelector('.afl-slot a.content-link').dataset.uuid).toBe(OBLIVION.uuid);
+  test('rows get brackets, dose notes and 2× buttons in the empty PF2e columns', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    const root = sheetRoot(ALL);
 
-    const clubheadNote = section('none').querySelector(`.afl-row-extra[data-uuid="${CLUBHEAD.uuid}"] .afl-usage`).textContent;
-    expect(clubheadNote).toContain('USE_TARGET');
-    expect(clubheadNote).toContain('USE_DOUBLE');
+    await renderAlchemySections(actor, root);
+
+    const row = f => root.querySelector(`li.formula-item[data-item-uuid="${f.uuid}"]`);
+    expect(row(MAGE_BANE).querySelector('.dc .afl-bracket-top')).not.toBeNull();
+    expect(row(CLUBHEAD).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
+    expect(row(MAGE_BANE).querySelector('.cost').textContent).toBe('PF2E.SavesFortitudeShort ×2');
+    expect(row(MAGE_BANE).querySelector('.item-controls').firstElementChild.className).toBe('afl-x2 afl-x2-paired');
+    expect(row(CERULEAN).querySelector('.dc .afl-bracket-top')).not.toBeNull();
+    expect(row(CERULEAN).querySelector('.cost').textContent).toContain('NOTE_DOSE');
+    expect(row(SLOUGHING).querySelector('.cost').textContent).toContain('NOTE_DOSE_EXTRA');
+    expect(row(CERULEAN).querySelector('.afl-x2')).toBeNull();
+    expect(root.querySelector('.afl-header[data-afl-target="coat:needle"]').textContent).toContain('DOUBLE_POISON');
+  });
+
+  test('2× picks a poison, a second 2× pairs it, and 2× on a pair splits it', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [MAGE_BANE, CLUBHEAD, CERULEAN].map(f => ({ uuid: f.uuid, target: 'pool:shuriken' })),
+    });
+
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+    expect(await clickDoublePoison(actor, 'pool:shuriken', MAGE_BANE.uuid, poisons)).toBe('picked');
+    const root = sheetRoot([MAGE_BANE, CLUBHEAD, CERULEAN]);
+    await renderAlchemySections(actor, root);
+    const states = [...root.querySelectorAll('.afl-x2')].map(b => b.className.replace('afl-x2 afl-x2-', ''));
+    expect(states).toEqual(['pending', 'candidate', 'candidate']);
+    expect(root.querySelector('.afl-header[data-afl-target="pool:shuriken"]').textContent).toContain('HINT_PICK_PARTNER');
+
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CERULEAN.uuid, poisons)).toBe('paired');
+    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CERULEAN.uuid, saveType: 'fortitude' }]);
+
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CERULEAN.uuid, poisons)).toBe('split');
+    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([]);
+
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('picked');
+    expect(await clickDoublePoison(actor, 'pool:shuriken', CLUBHEAD.uuid, poisons)).toBe('cancelled');
+  });
+
+  test('pairing poisons with different saves asks which save to use', async () => {
+    const reflex = formula('Reflex Toxin', 2, { save: 'reflex' });
+    const actor = makeActor({ prepared: [MAGE_BANE, reflex] });
+    addItem(actor, { _id: 'shuriken', type: 'weapon', name: 'Shuriken of Blows', system: { baseItem: 'shuriken', traits: { value: ['thrown'] } } }, 10);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+    await PoisonLoadoutService.savePlan(actor, { assignments: [MAGE_BANE, reflex].map(f => ({ uuid: f.uuid, target: 'pool:shuriken' })) });
+    jest.spyOn(WeaponCoatingService, '_chooseDoublePoisonSaveType').mockResolvedValue('reflex');
+
+    await clickDoublePoison(actor, 'pool:shuriken', MAGE_BANE.uuid, poisons);
+    await clickDoublePoison(actor, 'pool:shuriken', reflex.uuid, poisons);
+
+    expect(PoisonLoadoutService.getPlan(actor).pairs[0].saveType).toBe('reflex');
   });
 
   test('works in a slot-prepared Advanced Alchemy entry and leaves other abilities alone', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, fullPlan);
     actor.crafting.abilities.push({ slug: 'munitions-crafter', isDailyPrep: true, getPreparedCraftingFormulas: async () => [], canCraft: () => false });
-    const root = document.createElement('form');
-    root.innerHTML = `
-      <div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
-        <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
-          <ol class="directory-list item-list formula-list">
-            <li class="item formula-item" data-item-uuid="${MAGE_BANE.uuid}" data-ability="advanced-alchemy" data-is-formula></li>
-            <li class="formula-item empty"><a data-action="prepare-formula">Empty Slot</a></li>
-          </ol>
-        </li>
-        <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="munitions-crafter">
-          <ol class="directory-list item-list formula-list"></ol>
-        </li>
-      </ol></div>`;
+    const root = sheetRoot([MAGE_BANE], { entryClass: 'crafting-entry item-container item' });
+    const munitions = document.createElement('li');
+    munitions.className = 'crafting-entry item-container item';
+    munitions.dataset.containerType = 'craftingEntry';
+    munitions.dataset.ability = 'munitions-crafter';
+    munitions.innerHTML = '<ol class="directory-list item-list formula-list"></ol>';
+    root.querySelector('.crafting-entry-list').appendChild(munitions);
 
     await renderAlchemySections(actor, root);
 
-    const [alchemy, munitions] = root.querySelectorAll('li.crafting-entry');
-    expect(alchemy.querySelector('.afl-section[data-target="pool:shuriken"] li.formula-item').dataset.itemUuid).toBe(MAGE_BANE.uuid);
-    expect(alchemy.querySelector('ol.formula-list').lastElementChild.classList.contains('empty')).toBe(true);
-    expect(munitions.querySelector('.afl-alchemy')).toBeNull();
+    expect(root.querySelector('li.formula-item[data-item-uuid] ').dataset.aflTarget).toBe('pool:shuriken');
+    expect(munitions.querySelector('.afl-header')).toBeNull();
+  });
+
+  test('dropping a formula prepares it if needed and moves it between sections', async () => {
+    const { actor } = setupVerana();
+    const mythotoxin = formula('Mythotoxin', 3);
+    global.fromUuid = jest.fn(async uuid => (uuid === mythotoxin.uuid ? mythotoxin.item : null));
+    const ability = actor.crafting.abilities[0];
+
+    await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', mythotoxin.uuid);
+    expect(ability.prepareFormula).toHaveBeenCalledWith(mythotoxin.uuid);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
+
+    await dropFormula(actor, 'advanced-alchemy', 'inject:needle', mythotoxin.uuid);
+    expect(ability.prepareFormula).toHaveBeenCalledTimes(1);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'inject:needle' }]);
+
+    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([]);
+  });
+
+  test('a full Green Needle section refuses another poison', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    global.fromUuid = jest.fn(async () => MAGE_BANE.item);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', MAGE_BANE.uuid)).toBe(false);
+    expect(ui.notifications.warn).toHaveBeenCalledWith(expect.stringContaining('SECTION_FULL'));
   });
 
   test('a drop that PF2e refuses for lack of slots is not assigned', async () => {
@@ -686,25 +780,7 @@ describe('character sheet', () => {
     global.fromUuid = jest.fn(async () => mythotoxin.item);
     actor.crafting.abilities[0].prepareFormula = jest.fn(async () => {});
 
-    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', null, mythotoxin.uuid)).toBe(false);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([]);
-  });
-
-  test('dropping a formula prepares it if needed and assigns it', async () => {
-    const { actor } = setupVerana();
-    const mythotoxin = formula('Mythotoxin', 3);
-    global.fromUuid = jest.fn(async uuid => (uuid === mythotoxin.uuid ? mythotoxin.item : null));
-    const ability = actor.crafting.abilities[0];
-
-    await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', null, mythotoxin.uuid);
-    expect(ability.prepareFormula).toHaveBeenCalledWith(mythotoxin.uuid);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken', partner: null, saveType: null }]);
-
-    await dropFormula(actor, 'advanced-alchemy', 'coat:needle', 'b', mythotoxin.uuid);
-    expect(ability.prepareFormula).toHaveBeenCalledTimes(1);
-    expect(PoisonLoadoutService.getPlan(actor).slots).toEqual([{ target: 'coat:needle', a: null, b: mythotoxin.uuid, saveType: null }]);
-
-    await dropFormula(actor, 'advanced-alchemy', 'none', null, mythotoxin.uuid);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', mythotoxin.uuid)).toBe(false);
     expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([]);
   });
 
@@ -713,34 +789,31 @@ describe('character sheet', () => {
     const vial = { uuid: 'Compendium.vial', name: 'Versatile Vial', type: 'weapon', system: { traits: { value: ['bomb'] } } };
     global.fromUuid = jest.fn(async () => vial);
 
-    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', null, vial.uuid)).toBe(false);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', vial.uuid)).toBe(false);
     expect(ui.notifications.warn).toHaveBeenCalledWith(expect.stringContaining('NOT_INJURY_POISON'));
   });
 
-  test('a drop on a section is handled there and kept from the sheet', async () => {
+  test('a drop on a section row is handled there and kept from the sheet', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, fullPlan);
-    const root = sheetRoot([MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION]);
+    const root = sheetRoot(ALL);
     await renderAlchemySections(actor, root);
-    global.fromUuid = jest.fn(async uuid => [MAGE_BANE, CLUBHEAD, CERULEAN, OBLIVION].find(f => f.uuid === uuid)?.item);
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
     const sheetDrop = jest.fn();
     root.addEventListener('drop', sheetDrop);
 
     const event = new Event('drop', { bubbles: true, cancelable: true });
-    event.dataTransfer = { getData: () => JSON.stringify({ pf2e: { type: 'CraftingFormula', itemUuid: CERULEAN.uuid }, uuid: CERULEAN.uuid, ability: 'advanced-alchemy' }) };
-    root.querySelector('.afl-section[data-target="pool:shuriken"]').dispatchEvent(event);
+    event.dataTransfer = { getData: () => JSON.stringify({ pf2e: { type: 'CraftingFormula', itemUuid: SLOUGHING.uuid }, uuid: SLOUGHING.uuid, ability: 'advanced-alchemy' }) };
+    root.querySelector(`li.formula-item[data-item-uuid="${MAGE_BANE.uuid}"] h4`).dispatchEvent(event);
     await flush();
     await flush();
 
     expect(sheetDrop).not.toHaveBeenCalled();
-    expect(PoisonLoadoutService.getPlan(actor).assignments.map(a => a.uuid)).toEqual([MAGE_BANE.uuid, CERULEAN.uuid]);
+    expect(PoisonLoadoutService.getPlan(actor).assignments.find(a => a.uuid === SLOUGHING.uuid).target).toBe('pool:shuriken');
   });
 
   test('the strike picker lists doses with icons and hoverable links, and selects on click', async () => {
-    const { actor, shuriken, needle } = setupVerana();
-    await PoisonLoadoutService.savePlan(actor, fullPlan);
-    craftDailyPoisons(actor);
-    await PoisonLoadoutService.reconcile(actor);
+    const { actor, shuriken, needle } = await loadedVerana();
     for (const item of actor._items) item.uuid = `Actor.verana.Item.${item.id}`;
     actor.system.actions = [{ item: shuriken }, { item: needle }];
     const root = sheetRoot([]);
@@ -751,14 +824,13 @@ describe('character sheet', () => {
     expect(needleRow.querySelectorAll('.afl-slot-info a.content-link')).toHaveLength(2);
     expect(needleRow.querySelector('[data-afl-strike="inject"]')).not.toBeNull();
 
-    const picker = shurikenRow.querySelector('[data-afl-strike="pick"]');
-    picker.click();
+    shurikenRow.querySelector('[data-afl-strike="pick"]').click();
     const menu = document.body.querySelector('.afl-dose-menu');
     const options = [...menu.querySelectorAll('.afl-dose-option')];
     expect(options.map(o => o.textContent.replace(/\s+/g, ' ').trim())).toEqual([
       'PF2E_AFFLICTIONER.LOADOUT.NO_POISON',
-      'Mage Bane×3',
-      'Double Poison: Mage Bane + Clubhead Poison×1',
+      'Mage Bane×2',
+      'Double Poison: Mage Bane + Clubhead Poison×2',
     ]);
     expect(options[1].querySelector('img.afl-icon')).not.toBeNull();
     expect(options[1].querySelector('a.content-link').dataset.uuid).toMatch(/^Actor\.verana\.Item\./);
