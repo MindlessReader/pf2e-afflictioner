@@ -12,7 +12,7 @@ import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.j
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
 import { MagnumOpusService } from '../scripts/services/MagnumOpusService.js';
 import { FeatModifierService } from '../scripts/services/FeatModifierService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpus, toggleMythic, wrapDailyCrafting } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpusDose, wrapDailyCrafting } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -1109,19 +1109,57 @@ describe('Magnum Opus at daily crafting', () => {
     const { actor } = opusActor();
     await PoisonLoadoutService.savePlan(actor, { assignments: [{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }] });
     const key = `${MAGE_BANE.uuid}#mythic`;
+    const toggle = (k, section = 'pool:shuriken') => toggleOpusDose(actor, k, section, 'mythic', 2, 3);
 
-    expect(await toggleMythic(actor, MAGE_BANE.uuid, 2)).toBe(1);
-    expect(await toggleMythic(actor, MAGE_BANE.uuid, 2)).toBe(2);
-    expect(await toggleMythic(actor, MAGE_BANE.uuid, 2)).toBe(false);
+    expect(await toggle(MAGE_BANE.uuid)).toBe(true);
+    expect(await toggle(MAGE_BANE.uuid)).toBe(true);
+    expect(await toggle(MAGE_BANE.uuid)).toBe(false);
     let plan = PoisonLoadoutService.getPlan(actor);
-    expect(plan.opus).toEqual([{ uuid: MAGE_BANE.uuid, mythic: 2, primaMateria: false }]);
+    expect(plan.opus).toEqual([{ uuid: MAGE_BANE.uuid, mythic: 2, prima: null }]);
     expect(plan.assignments).toContainEqual({ uuid: key, target: 'pool:shuriken' });
 
-    await toggleMythic(actor, key, 2);
-    expect(await toggleMythic(actor, key, 2)).toBe(0);
+    await toggle(key);
+    await toggle(key);
     plan = PoisonLoadoutService.getPlan(actor);
     expect(plan.opus).toEqual([]);
     expect(plan.assignments).toEqual([{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }]);
+  });
+
+  test('M and PM on a dose keep it where it is: on the needle, or split off in its section', async () => {
+    const { actor } = opusActor({ points: 4, rollOptions: [] });
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }],
+      doses: [{ target: 'inject:needle', uuid: MAGE_BANE.uuid }],
+      splits: [{ uuid: MAGE_BANE.uuid, target: 'none', count: 1 }],
+    });
+    const plan = () => PoisonLoadoutService.getPlan(actor);
+    const mythic = `${MAGE_BANE.uuid}#mythic`;
+
+    // The injection dose becomes the mythic one, still on the needle.
+    await toggleOpusDose(actor, MAGE_BANE.uuid, 'inject:needle', 'mythic', 4, 1);
+    expect(plan().doses).toEqual([{ target: 'inject:needle', uuid: mythic }]);
+    // The not-applied dose becomes a mythic one, still not applied (the mythic stack's section).
+    await toggleOpusDose(actor, MAGE_BANE.uuid, 'none', 'mythic', 4, 1);
+    expect(plan().splits).toEqual([]);
+    expect(plan().assignments.some(a => a.uuid === mythic)).toBe(false);
+    // A shuriken dose gets Prima Materia; its row starts in the shuriken section.
+    await toggleOpusDose(actor, MAGE_BANE.uuid, 'pool:shuriken', 'prima', 4, 1);
+    expect(plan().assignments).toContainEqual({ uuid: `${MAGE_BANE.uuid}#prima`, target: 'pool:shuriken' });
+    expect(plan().opus).toEqual([{ uuid: MAGE_BANE.uuid, mythic: 2, prima: 'regular' }]);
+    expect(await toggleOpusDose(actor, mythic, 'inject:needle', 'prima', 4, 1)).toBe(false);
+    // M on the Prima Materia dose makes it a mythic Prima Materia dose.
+    await toggleOpusDose(actor, `${MAGE_BANE.uuid}#prima`, 'pool:shuriken', 'mythic', 4, 1);
+    expect(plan().opus).toEqual([{ uuid: MAGE_BANE.uuid, mythic: 3, prima: 'mythic' }]);
+    expect(plan().assignments).toContainEqual({ uuid: `${MAGE_BANE.uuid}#mythic#prima`, target: 'pool:shuriken' });
+    expect(plan().assignments.some(a => a.uuid === `${MAGE_BANE.uuid}#prima`)).toBe(false);
+
+    // Daily crafting puts each kind of dose where it was planned.
+    addItem(actor, withCheck(MAGE_BANE), 4);
+    await PoisonLoadoutService.prepareDaily(actor);
+    const PRIMA_MYTHIC = 'PF2E_AFFLICTIONER.OPUS.PRIMA_NAME:PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME:Mage Bane';
+    expect(contentsOf(actor, 'pool:shuriken')).toEqual(['Mage Bane×1', `${PRIMA_MYTHIC}×1`]);
+    expect(contentsOf(actor, 'inject:needle')).toEqual([`${MYTHIC}×1`]);
+    expect(looseNames(actor)).toEqual([`${MYTHIC}×1`]);
   });
 
   test('PM splits off one dose with Prima Materia, up to the limit, while points last', async () => {
@@ -1185,12 +1223,12 @@ describe('Magnum Opus at daily crafting', () => {
 
     const toggles = root.querySelector(`li[data-item-uuid="${MAGE_BANE.uuid}"] .cost .afl-opus-toggles`);
     expect([...toggles.querySelectorAll('.afl-opus')].map(b => b.textContent)).toEqual(['M', 'PM']);
-    expect(await toggleOpus(actor, MAGE_BANE.uuid, 'primaMateria', 1)).toBe(true);
-    expect(await toggleOpus(actor, CLUBHEAD.uuid, 'primaMateria', 1)).toBe(false);
-    expect(await toggleMythic(actor, CLUBHEAD.uuid, 3)).toBe(1);
+    expect(await toggleOpusDose(actor, MAGE_BANE.uuid, 'none', 'prima', 3, 1)).toBe(true);
+    expect(await toggleOpusDose(actor, CLUBHEAD.uuid, 'none', 'prima', 3, 1)).toBe(false);
+    expect(await toggleOpusDose(actor, CLUBHEAD.uuid, 'none', 'mythic', 3, 1)).toBe(true);
     expect(PoisonLoadoutService.getPlan(actor).opus).toEqual([
-      { uuid: MAGE_BANE.uuid, mythic: 0, primaMateria: true },
-      { uuid: CLUBHEAD.uuid, mythic: 1, primaMateria: false },
+      { uuid: MAGE_BANE.uuid, mythic: 0, prima: 'regular' },
+      { uuid: CLUBHEAD.uuid, mythic: 1, prima: null },
     ]);
 
     root = document.createElement('form');
@@ -1198,7 +1236,7 @@ describe('Magnum Opus at daily crafting', () => {
     await renderAlchemySections(actor, root);
     const mythicRow = root.querySelector(`li[data-afl-variant-uuid="${CLUBHEAD.uuid}#mythic"]`);
     expect(mythicRow.querySelector('.name').textContent).toBe('PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME:Clubhead Poison');
-    expect([...mythicRow.querySelectorAll('.afl-opus')].map(b => `${b.textContent}${b.classList.contains('active') ? '*' : ''}`)).toEqual(['M*']);
+    expect([...mythicRow.querySelectorAll('.afl-opus')].map(b => `${b.textContent}${b.classList.contains('active') ? '*' : ''}`)).toEqual(['M*', 'PM']);
     expect(mythicRow.previousElementSibling.dataset.itemUuid).toBe(CLUBHEAD.uuid);
     for (const f of ALL) delete f.item.system.description;
   });
@@ -1269,7 +1307,7 @@ describe('Magnum Opus at daily crafting', () => {
     const { actor } = opusActor();
     for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
     await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: CLUBHEAD.uuid }] });
-    await toggleMythic(actor, CLUBHEAD.uuid, 2);
+    await toggleOpusDose(actor, CLUBHEAD.uuid, 'none', 'mythic', 2, 1);
     const root = document.createElement('form');
     root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
       <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
@@ -1280,6 +1318,8 @@ describe('Magnum Opus at daily crafting', () => {
 
     expect(root.querySelector(`li[data-item-uuid="${CLUBHEAD.uuid}"]`).dataset.aflTarget).toBe('none');
     expect(root.querySelector(`li[data-afl-variant-uuid="${CLUBHEAD.uuid}#mythic"]`).dataset.aflTarget).toBe('none');
+    const dose = root.querySelector(`li.afl-dose-row[data-afl-dose-uuid="${CLUBHEAD.uuid}"]`);
+    expect([...dose.querySelectorAll('.afl-opus')].map(b => b.textContent)).toEqual(['M', 'PM']);
     for (const f of ALL) delete f.item.system.description;
   });
 
@@ -1290,7 +1330,7 @@ describe('Magnum Opus at daily crafting', () => {
       assignments: [{ uuid: CLUBHEAD.uuid, target: 'pool:shuriken' }],
       doses: [{ target: 'coat:needle', uuid: CLUBHEAD.uuid }],
     });
-    await toggleMythic(actor, CLUBHEAD.uuid, 2);
+    await toggleOpusDose(actor, CLUBHEAD.uuid, 'pool:shuriken', 'mythic', 2, 1);
     const root = document.createElement('form');
     root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
       <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">

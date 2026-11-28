@@ -9,10 +9,11 @@ import {
   normalizePlan as normalizePlanForCheck,
   SECTION_LIMITS,
   NOT_APPLIED,
-  isMythicKey,
-  mythicKey,
   baseUuidOf,
-  splitMythicFormulas,
+  parseOpusKey,
+  opusKey,
+  opusParts,
+  splitOpusFormulas,
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
 import { MagnumOpusService } from '../services/MagnumOpusService.js';
@@ -353,14 +354,17 @@ export async function renderAlchemySections(actor, root) {
     ? { items: await PoisonLoadoutService._preparedItemsByUuid(actor), mythicDC: MagnumOpusService.canMythicDC(actor) ? MagnumOpusService.mythicClassDC(actor) : null, limit: MagnumOpusService.primaMateriaLimit(actor) }
     : null;
 
-  // Mythic stacks split off a batch: poisons come split from getPreparedFormulas, other
-  // formulas with a save (bombs) are split here and only ever sit in the not-applied section.
-  const variants = poisons.filter(f => f.mythic);
-  if (opus && Number.isFinite(opus.mythicDC)) {
+  // Mythic and Prima Materia stacks split off a batch: poisons come split from
+  // getPreparedFormulas, other formulas with a save (bombs) are split here and only ever sit in
+  // the not-applied section.
+  const variants = poisons.filter(f => f.baseUuid);
+  if (opus) {
     const others = Array.from(opus.items.values()).filter(f => !poisonUuids.has(f.uuid) && MagnumOpusService.hasSave(f.item));
-    variants.push(...splitMythicFormulas(others, plan, name => i.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME', { name })).filter(f => f.mythic));
+    variants.push(...splitOpusFormulas(others, plan).filter(f => f.baseUuid));
   }
-  const mythicCounts = new Map(variants.map(f => [f.baseUuid, f.quantity]));
+  // Doses of each batch on its other kinds' rows, which PF2e's row leaves out.
+  const opusHidden = new Map();
+  for (const variant of variants) opusHidden.set(variant.baseUuid, (opusHidden.get(variant.baseUuid) ?? 0) + variant.quantity);
 
   const targetKeys = new Set(targets.map(t => t.key));
   const doses = plan.doses.filter(d => targetKeys.has(d.target) && poisonUuids.has(d.uuid));
@@ -408,8 +412,11 @@ export async function renderAlchemySections(actor, root) {
         elements = uuids.map(uuid => doseRow(key, poisons.find(f => f.uuid === uuid)));
       } else {
         elements = rows.filter(row => sectionOf(row.dataset.itemUuid) === key);
-        // A mythic stack goes right after its batch's row when both are in this section.
-        for (const variant of variants.filter(f => rowFor(f.baseUuid) && sectionOf(f.uuid) === key)) {
+        // A mythic or Prima Materia stack goes right after its batch's row when both are in this
+        // section; one never placed anywhere with every dose elsewhere is not drawn.
+        const placedElsewhere = uuid => (derived.uses.get(uuid) ?? []).reduce((sum, u) => sum + u.count, 0);
+        const shown = f => plan.assignments.some(a => a.uuid === f.uuid) || placedElsewhere(f.uuid) < f.quantity;
+        for (const variant of variants.filter(f => rowFor(f.baseUuid) && sectionOf(f.uuid) === key && shown(f))) {
           const at = elements.findIndex(row => row.dataset.itemUuid === variant.baseUuid);
           elements.splice(at < 0 ? elements.length : at + 1, 0, variantRow(variant));
         }
@@ -432,8 +439,8 @@ export async function renderAlchemySections(actor, root) {
       for (const element of elements) {
         element.dataset.aflTarget = key;
         list.appendChild(element);
-        decorateRow(actor, element, { key, kind, uuids, plan, poisons, derived, canDouble, doses, mythicCounts });
-        if (opus && rowUuid(element)) decorateOpus(element, plan, opus, mythicCounts);
+        decorateRow(actor, element, { key, kind, uuids, plan, poisons, derived, canDouble, doses, opusHidden });
+        if (opus) decorateOpus(element, plan, opus);
       }
     }
     for (const row of emptySlotRows) list.appendChild(row);
@@ -549,7 +556,7 @@ function doubleRow(key, double, poisons) {
   return li;
 }
 
-function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, canDouble, doses, mythicCounts }) {
+function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, canDouble, doses, opusHidden }) {
   const i = game.i18n;
   const uuid = rowUuid(row) ?? row.dataset.aflDoseUuid ?? row.dataset.aflSplitUuid;
   const formula = poisons.find(f => f.uuid === uuid);
@@ -562,20 +569,27 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   const elsewhere = (derived.uses.get(uuid) ?? [])
     .filter(u => u.kind === 'double' || u.kind === 'split' || (u.kind === 'slot' && u.target !== key))
     .reduce((sum, u) => sum + u.count, 0);
+  // How many doses this row stands for, which M and PM take one of.
+  row.dataset.aflAvailable = '1';
   const splitQty = row.querySelector('.afl-split-qty');
   if (splitQty) {
     splitQty.textContent = String((derived.uses.get(uuid) ?? []).filter(u => u.kind === 'split' && u.target === key).reduce((sum, u) => sum + u.count, 0));
+    row.dataset.aflAvailable = splitQty.textContent;
     return;
   }
-  const hidden = elsewhere + (input ? mythicCounts.get(uuid) ?? 0 : 0);
+  const hidden = elsewhere + (input ? opusHidden.get(uuid) ?? 0 : 0);
   if (input && hidden > 0) {
     input.value = String(Math.max((Number(input.value) || 0) - hidden, 0));
     row.addEventListener('change', event => {
       if (event.target === input) input.value = String((Number(input.value) || 0) + hidden);
     }, true);
   }
+  if (input) row.dataset.aflAvailable = input.value;
   const mythicQty = row.querySelector('.afl-mythic-qty');
   if (mythicQty && formula) mythicQty.textContent = String(Math.max(formula.quantity - elsewhere, 0));
+  if (mythicQty) row.dataset.aflAvailable = mythicQty.textContent;
+  // Two coating doses are a Double Poison, which Prima Materia does not carry into.
+  if (kind === LOADOUT_KINDS.COAT && uuids.length === 2) row.dataset.aflPaired = '1';
 
   // Bracket joining the coating section's two doses into its Double Poison
   if (dc && kind === LOADOUT_KINDS.COAT && uuids.length === 2 && canDouble) {
@@ -596,6 +610,9 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   if (picking && pendingPair.uuid === uuid) {
     state = 'pending';
     tooltip = i.localize(`${K}.X2_CANCEL`);
+  } else if (formula.prima) {
+    state = 'disabled';
+    tooltip = i.localize(`${K}.PRIMA_NO_DOUBLE`);
   } else if (picking && baseUuidOf(pendingPair.uuid) === baseUuidOf(uuid)) {
     state = 'disabled';
     tooltip = i.localize(`${K}.SAME_POISON`);
@@ -618,33 +635,37 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
 }
 
 /**
- * Magnum Opus toggles in the formula row's empty cost column: M on a batch moves one dose to its
- * mythic stack (at the mythic class DC), M on the mythic stack moves one back; PM gives one dose
- * Prima Materia. Both are baked in at daily crafting.
+ * Magnum Opus toggles in the cost column of every row of doses: M makes one of them mythic (at
+ * the mythic class DC), PM gives one Prima Materia; on a mythic or Prima Materia row they turn
+ * it back. The dose stays in its section. Both are baked in at daily crafting.
  */
-function decorateOpus(row, plan, opus, mythicCounts) {
+function decorateOpus(row, plan, opus) {
   const i = game.i18n;
-  const uuid = rowUuid(row);
-  const base = baseUuidOf(uuid);
-  const mythicRow = isMythicKey(uuid);
-  const formula = opus.items.get(base);
-  const item = formula?.item;
+  const key = rowUuid(row) ?? row.dataset.aflDoseUuid ?? row.dataset.aflSplitUuid;
+  if (!key) return;
+  const { base, mythic, prima } = parseOpusKey(key);
+  const item = opus.items.get(base)?.item;
   if (!item) return;
+  const available = Number(row.dataset.aflAvailable) || 0;
   const entry = plan.opus.find(o => o.uuid === base) ?? {};
+  const button = (what, label, active, disabled, tooltip) =>
+    `<a class="afl-opus${active ? ' active' : ''}${disabled ? ' afl-opus-disabled' : ''}" data-afl="opus" data-opus="${what}" data-tooltip="${escapeHtml(tooltip)}">${label}</a>`;
   const buttons = [];
   if (Number.isFinite(opus.mythicDC) && MagnumOpusService.hasSave(item)) {
-    if (mythicRow) {
-      buttons.push(`<a class="afl-opus active" data-afl="opus" data-opus="mythic" data-tooltip="${escapeHtml(i.localize('PF2E_AFFLICTIONER.OPUS.MYTHIC_BACK_TOOLTIP'))}">M</a>`);
-    } else {
-      const mythic = mythicCounts.get(base) ?? 0;
-      const full = mythic >= (formula.quantity ?? 0);
-      buttons.push(`<a class="afl-opus${full ? ' afl-opus-disabled' : ''}" data-afl="opus" data-opus="mythic" data-tooltip="${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_TOOLTIP', { dc: opus.mythicDC, count: mythic, total: formula.quantity ?? 0 }))}">M</a>`);
-    }
+    buttons.push(button('mythic', 'M', mythic, !mythic && available < 1, mythic
+      ? i.localize('PF2E_AFFLICTIONER.OPUS.MYTHIC_BACK_TOOLTIP')
+      : i.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_TOOLTIP', { dc: opus.mythicDC })));
   }
-  const traits = item.system?.traits?.value ?? [];
-  if (!mythicRow && Array.from(traits).includes('poison')) {
-    const planned = plan.opus.filter(o => o.primaMateria).length;
-    buttons.push(`<a class="afl-opus${entry.primaMateria ? ' active' : ''}" data-afl="opus" data-opus="primaMateria" data-tooltip="${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_TOOLTIP', { planned, limit: opus.limit }))}">PM</a>`);
+  if (Array.from(item.system?.traits?.value ?? []).includes('poison')) {
+    const planned = plan.opus.filter(o => o.prima).length;
+    let tooltip = i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_TOOLTIP', { planned, limit: opus.limit });
+    let disabled = false;
+    if (!prima) {
+      if (entry.prima) tooltip = i.localize('PF2E_AFFLICTIONER.OPUS.PRIMA_TAKEN');
+      else if (row.dataset.aflPaired) tooltip = i.localize('PF2E_AFFLICTIONER.LOADOUT.PRIMA_NO_DOUBLE');
+      disabled = available < 1 || !!entry.prima || !!row.dataset.aflPaired || planned >= opus.limit;
+    }
+    buttons.push(button('prima', 'PM', prima, disabled, tooltip));
   }
   if (!buttons.length) return;
   const cost = row.querySelector(':scope > .cost');
@@ -656,46 +677,74 @@ function decorateOpus(row, plan, opus, mythicCounts) {
 }
 
 /**
- * Move one dose of a formula's batch (of `total` doses) to its mythic stack, or from the mythic
- * stack (`uuid` its mythic key) back. A new mythic stack starts in its batch's shuriken
- * section; an emptied one leaves the plan.
+ * Move one dose of a section's row from one kind of dose to another (`from`, `to` opus keys),
+ * keeping it in that section: a coating or injection dose changes its formula; in a stack
+ * section the dose comes off the row's doses there and joins the other kind's stack when that
+ * is in this section, else stays here split off from it (a new kind's stack starts here).
  */
-export async function toggleMythic(actor, uuid, total) {
-  const plan = PoisonLoadoutService.getPlan(actor);
-  const base = baseUuidOf(uuid);
-  const key = mythicKey(base);
-  let entry = plan.opus.find(o => o.uuid === base);
-  if (!entry) plan.opus.push(entry = { uuid: base, mythic: 0, primaMateria: false });
-  const current = Math.min(entry.mythic, total);
-  const next = isMythicKey(uuid) ? current - 1 : current + 1;
-  if (next < 0 || next > total) return false;
-  entry.mythic = next;
-  if (next === 0) {
-    plan.assignments = plan.assignments.filter(a => a.uuid !== key);
-    plan.doses = plan.doses.filter(d => d.uuid !== key);
-    plan.splits = plan.splits.filter(s => s.uuid !== key);
-    plan.pairs = plan.pairs.filter(p => p.a !== key && p.b !== key);
-  } else if (current === 0 && !plan.assignments.some(a => a.uuid === key)) {
-    const batch = plan.assignments.find(a => a.uuid === base);
-    if (batch) plan.assignments.push({ uuid: key, target: batch.target });
+function moveDoseKind(plan, from, to, section) {
+  if (isSingleDoseTarget(section)) {
+    const dose = plan.doses.find(d => d.target === section && d.uuid === from);
+    if (dose) dose.uuid = to;
+    for (const pair of plan.pairs.filter(p => p.target === section)) {
+      if (pair.a === from) pair.a = to;
+      if (pair.b === from) pair.b = to;
+    }
+    return;
   }
-  await PoisonLoadoutService.savePlan(actor, plan);
-  return next;
+  const split = plan.splits.find(s => s.uuid === from && s.target === section);
+  if (split) split.count -= 1;
+  const own = plan.assignments.find(a => a.uuid === to)?.target ?? NOT_APPLIED;
+  if (own === section) return;
+  const placed = plan.assignments.some(a => a.uuid === to) || plan.doses.some(d => d.uuid === to) ||
+    plan.splits.some(s => s.uuid === to && s.count > 0);
+  if (!placed) plan.assignments.push({ uuid: to, target: section });
+  else plan.splits.push({ uuid: to, target: section, count: 1 });
 }
 
-/** Turn a Magnum Opus toggle on or off for a formula; Prima Materia respects its limit. */
-export async function toggleOpus(actor, uuid, key, limit) {
+/**
+ * M or PM (`what` 'mythic' | 'prima') on a row of `key` doses in `section`, for a formula whose
+ * batch has `total` doses: one of them changes kind, in place. Prima Materia goes on one dose
+ * per formula, on at most `limit` formulas.
+ */
+export async function toggleOpusDose(actor, key, section, what, total, limit) {
+  const i = game.i18n;
   const plan = PoisonLoadoutService.getPlan(actor);
-  let entry = plan.opus.find(o => o.uuid === uuid);
-  if (!entry) plan.opus.push(entry = { uuid, mythic: 0, primaMateria: false });
-  const on = !entry[key];
-  if (on && key === 'primaMateria' && plan.opus.filter(o => o.primaMateria).length >= limit) {
-    ui.notifications.warn(game.i18n.format('PF2E_AFFLICTIONER.OPUS.PRIMA_PLAN_LIMIT', { limit }));
-    return false;
+  const { base, mythic, prima } = parseOpusKey(key);
+  let entry = plan.opus.find(o => o.uuid === base);
+  if (!entry) plan.opus.push(entry = { uuid: base, mythic: 0, prima: null });
+  entry.mythic = Math.min(entry.mythic, total);
+  let to;
+  if (what === 'mythic') {
+    entry.mythic += mythic ? -1 : 1;
+    if (entry.mythic < 0 || entry.mythic > total) return false;
+    if (prima) entry.prima = mythic ? 'regular' : 'mythic';
+    to = opusKey(base, { mythic: !mythic, prima });
+  } else {
+    if (!prima && entry.prima) {
+      ui.notifications.warn(i.localize('PF2E_AFFLICTIONER.OPUS.PRIMA_TAKEN'));
+      return false;
+    }
+    if (!prima && plan.opus.filter(o => o.prima).length >= limit) {
+      ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_PLAN_LIMIT', { limit }));
+      return false;
+    }
+    entry.prima = prima ? null : mythic ? 'mythic' : 'regular';
+    to = opusKey(base, { mythic, prima: !prima });
   }
-  entry[key] = on;
+  moveDoseKind(plan, key, to, section);
+  // A kind of dose the batch no longer has leaves the plan.
+  for (const part of opusParts(entry, total)) {
+    if (part.quantity > 0 || (!part.mythic && !part.prima)) continue;
+    const gone = opusKey(base, part);
+    plan.assignments = plan.assignments.filter(a => a.uuid !== gone);
+    plan.doses = plan.doses.filter(d => d.uuid !== gone);
+    plan.splits = plan.splits.filter(s => s.uuid !== gone);
+    plan.pairs = plan.pairs.filter(p => p.a !== gone && p.b !== gone);
+  }
+  if (!entry.mythic && !entry.prima) plan.opus = plan.opus.filter(o => o !== entry);
   await PoisonLoadoutService.savePlan(actor, plan);
-  return on;
+  return true;
 }
 
 function bindOpusControls(actor, list, opus) {
@@ -705,9 +754,9 @@ function bindOpusControls(actor, list, opus) {
       event.preventDefault();
       event.stopPropagation();
       if (button.classList.contains('afl-opus-disabled')) return;
-      const uuid = rowUuid(button.closest('li.formula-item'));
-      if (button.dataset.opus === 'mythic') await toggleMythic(actor, uuid, opus.items.get(baseUuidOf(uuid))?.quantity ?? 0);
-      else await toggleOpus(actor, uuid, button.dataset.opus, opus.limit);
+      const row = button.closest('li.formula-item');
+      const key = rowUuid(row) ?? row.dataset.aflDoseUuid ?? row.dataset.aflSplitUuid;
+      await toggleOpusDose(actor, key, row.dataset.aflTarget, button.dataset.opus, opus.items.get(baseUuidOf(key))?.quantity ?? 0, opus.limit);
     });
   }
 }
@@ -794,6 +843,10 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = 
     }
     // A second coating only goes on as a Double Poison, so the two have to be a legal one.
     const other = targetKind(targetKey) === LOADOUT_KINDS.COAT ? plan.doses.find(d => d.target === targetKey) : null;
+    if (other && (parseOpusKey(other.uuid).prima || parseOpusKey(uuid).prima)) {
+      ui.notifications.warn(i.localize(`${K}.PRIMA_NO_DOUBLE`));
+      return false;
+    }
     const first = other && (before.find(f => f.uuid === other.uuid) ?? await fromUuid(baseUuidOf(other.uuid)));
     const problem = first ? PoisonLoadoutService.doublePoisonProblem(actor, first, before.find(f => f.uuid === uuid) ?? item) : null;
     if (problem) {
@@ -856,6 +909,10 @@ export async function clickDoublePoison(actor, target, uuid, poisons) {
   }
   if (baseUuidOf(pendingPair.uuid) === baseUuidOf(uuid)) {
     ui.notifications.warn(game.i18n.localize(`${K}.SAME_POISON`));
+    return null;
+  }
+  if (parseOpusKey(pendingPair.uuid).prima || parseOpusKey(uuid).prima) {
+    ui.notifications.warn(game.i18n.localize(`${K}.PRIMA_NO_DOUBLE`));
     return null;
   }
   const first = poisons.find(f => f.uuid === pendingPair.uuid);
