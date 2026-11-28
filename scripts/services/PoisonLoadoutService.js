@@ -72,12 +72,50 @@ function opusOf(item) {
   return item?.flags?.[MODULE_ID]?.[OPUS_FLAG] ?? {};
 }
 
+// A formula whose batch is partly mythic is planned as two formulas: the regular one keeps its
+// uuid, and the mythic doses get the key `<uuid>#mythic`.
+const MYTHIC_SUFFIX = '#mythic';
+
+export function mythicKey(uuid) {
+  return `${uuid}${MYTHIC_SUFFIX}`;
+}
+
+export function isMythicKey(key) {
+  return String(key ?? '').endsWith(MYTHIC_SUFFIX);
+}
+
+export function baseUuidOf(key) {
+  return isMythicKey(key) ? key.slice(0, -MYTHIC_SUFFIX.length) : key;
+}
+
+/**
+ * Split each formula with planned mythic doses into its regular part (marked mythicSplit) and
+ * a mythic formula of those doses (mythic, baseUuid), named by `mythicName`.
+ */
+export function splitMythicFormulas(formulas, plan, mythicName = name => name) {
+  const result = [];
+  for (const formula of formulas) {
+    const count = Math.min(plan.opus.find(o => o.uuid === formula.uuid)?.mythic ?? 0, formula.quantity);
+    if (!(count > 0)) {
+      result.push(formula);
+      continue;
+    }
+    result.push({ ...formula, quantity: formula.quantity - count, mythicSplit: count });
+    result.push({ ...formula, uuid: mythicKey(formula.uuid), baseUuid: formula.uuid, name: mythicName(formula.name), mythic: true, quantity: count });
+  }
+  return result;
+}
+
 export function itemMatchesFormula(item, formula) {
   if (!item || !formula) return false;
-  if (opusOf(item).formulaUuid) return opusOf(item).formulaUuid === formula.uuid;
+  // Once a batch is split, its mythic doses belong to the mythic formula only.
+  if ((formula.mythic || formula.mythicSplit) && !!MagnumOpusService.itemOpus(item).mythicDC !== !!formula.mythic) return false;
+  const uuid = formula.baseUuid ?? formula.uuid;
+  if (opusOf(item).formulaUuid) return opusOf(item).formulaUuid === uuid;
   const sourceId = sourceIdOf(item);
-  if (sourceId && sourceId === formula.uuid) return true;
-  return String(item.name).trim().toLowerCase() === String(formula.name).trim().toLowerCase();
+  if (sourceId && sourceId === uuid) return true;
+  const name = String(item.name).trim().toLowerCase();
+  return name === String(formula.name).trim().toLowerCase() || name === String(formula.item?.name ?? '').trim().toLowerCase();
 }
 
 /**
@@ -103,8 +141,11 @@ export function doseEffect(kind, retrievable, outcome) {
 //     in several pairs); in a coating section, the save picked for its two doses
 export const SECTION_LIMITS = { coat: 2, inject: 1 };
 
-//   opus: [{ uuid, mythicDC, primaMateria }] - Magnum Opus improvements baked into the
-//     formula's items at daily crafting
+//   opus: [{ uuid, mythic, primaMateria }] - Magnum Opus improvements baked into the formula's
+//     items at daily crafting: `mythic` of its doses at the mythic DC, a Mythic Point each
+//     (planned as the formula mythicKey(uuid)), and Prima Materia on one dose
+const WHOLE_BATCH = 99;
+
 export function emptyPlan() {
   return { assignments: [], doses: [], pairs: [], opus: [], showCraftedShuriken: false };
 }
@@ -177,8 +218,10 @@ export function normalizePlan(plan) {
   const opus = [];
   for (const entry of Array.isArray(plan.opus) ? plan.opus : []) {
     if (!entry?.uuid || opus.some(o => o.uuid === entry.uuid)) continue;
-    if (!entry.mythicDC && !entry.primaMateria) continue;
-    opus.push({ uuid: entry.uuid, mythicDC: !!entry.mythicDC, primaMateria: !!entry.primaMateria });
+    // Before mythic doses were counted, M made the whole batch mythic.
+    const mythic = Math.max(0, Math.floor(Number(entry.mythic ?? (entry.mythicDC ? WHOLE_BATCH : 0)) || 0));
+    if (!mythic && !entry.primaMateria) continue;
+    opus.push({ uuid: entry.uuid, mythic, primaMateria: !!entry.primaMateria });
   }
   return { assignments, doses, pairs: validPairs, opus, showCraftedShuriken: !!plan.showCraftedShuriken };
 }
@@ -432,7 +475,11 @@ export class PoisonLoadoutService {
         }
       }
     }
-    return { poisons: Array.from(poisons.values()), shuriken: Array.from(shuriken.values()) };
+    let list = Array.from(poisons.values());
+    if (MagnumOpusService.canMythicDC(actor)) {
+      list = splitMythicFormulas(list, this.getPlan(actor), name => game.i18n.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME', { name }));
+    }
+    return { poisons: list, shuriken: Array.from(shuriken.values()) };
   }
 
   /** The weapons poisons can be planned onto. */
@@ -763,36 +810,49 @@ export class PoisonLoadoutService {
     const formulas = await this._preparedItemsByUuid(actor);
     const i = game.i18n;
     const done = [];
-    let points = MagnumOpusService.mythicPoints(actor);
+    const startPoints = MagnumOpusService.mythicPoints(actor);
+    let points = startPoints;
     const spend = async () => {
       if (points < 1) return false;
       points -= 1;
       await this._updateActor(actor, { 'system.resources.mythicPoints.value': points });
       return true;
     };
+    const isMythic = item => !!MagnumOpusService.itemOpus(item).mythicDC;
     const itemsOf = uuid => {
       const formula = formulas.get(uuid) ?? poisons.find(f => f.uuid === uuid);
       return this._items(actor).filter(item => isTemporary(item) && !this.isDoublePoisonItem(item) &&
         item.type !== 'backpack' && itemMatchesFormula(item, formula) && quantityOf(item) > 0);
     };
-    const mark = async (item, changes) => {
-      const current = opusOf(item);
-      await item.update({ [`flags.${MODULE_ID}.${OPUS_FLAG}`]: { ...current, ...changes } });
-    };
 
+    // Mythic Powerful Alchemy: split the planned number of doses off the batch into a mythic
+    // stack, loose doses first, one Mythic Point per dose.
     const mythicDC = MagnumOpusService.mythicClassDC(actor);
-    for (const entry of plan.opus.filter(o => o.mythicDC)) {
-      const items = itemsOf(entry.uuid).filter(item => !opusOf(item).mythicDC);
-      if (!items.length || !Number.isFinite(mythicDC)) continue;
-      if (!(await spend())) {
-        ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.NO_POINTS', { name: items[0].name }));
-        continue;
+    for (const entry of plan.opus.filter(o => o.mythic > 0)) {
+      if (!Number.isFinite(mythicDC)) break;
+      const items = itemsOf(entry.uuid);
+      const regular = items.filter(item => !isMythic(item) && !opusOf(item).primaMateria)
+        .sort((a, b) => (a.system?.containerId ? 1 : 0) - (b.system?.containerId ? 1 : 0));
+      const have = items.filter(isMythic).reduce((sum, item) => sum + quantityOf(item), 0);
+      const total = have + regular.reduce((sum, item) => sum + quantityOf(item), 0);
+      const need = Math.min(entry.mythic, total) - have;
+      if (need <= 0) continue;
+      let made = 0;
+      for (const item of regular) {
+        let count = 0;
+        while (made + count < need && count < quantityOf(item) && (await spend())) count += 1;
+        if (!count) break;
+        const source = this._itemSource(item, count);
+        source.name = i.format('PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME', { name: item.name });
+        source.system.description = { ...(source.system.description ?? {}), value: MagnumOpusService.rewriteDescriptionDC(source.system.description?.value, mythicDC) };
+        source.flags = { ...(source.flags ?? {}), [MODULE_ID]: { ...(source.flags?.[MODULE_ID] ?? {}), [OPUS_FLAG]: { ...opusOf(item), mythicDC, formulaUuid: entry.uuid } } };
+        await this.removeDoses(item, count);
+        await this.addDoses(actor, source, count, null);
+        made += count;
       }
-      for (const item of items) {
-        await item.update({ 'system.description.value': MagnumOpusService.rewriteDescriptionDC(item.system?.description?.value, mythicDC) });
-        await mark(item, { mythicDC, formulaUuid: entry.uuid });
-      }
-      done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_MYTHIC', { name: items[0].name, dc: mythicDC }));
+      const name = regular[0]?.name ?? items[0]?.name;
+      if (made < need) ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.NO_POINTS', { name }));
+      if (made) done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_MYTHIC', { name, count: made, dc: mythicDC }));
     }
 
     const limit = MagnumOpusService.primaMateriaLimit(actor);
@@ -800,6 +860,8 @@ export class PoisonLoadoutService {
     for (const entry of plan.opus.filter(o => o.primaMateria)) {
       const items = itemsOf(entry.uuid);
       if (!items.length || items.some(item => opusOf(item).primaMateria)) continue;
+      // A regular dose when there is one; a mythic one keeps its mythic DC under Prima Materia.
+      items.sort((a, b) => isMythic(a) - isMythic(b));
       if (active >= limit) {
         ui.notifications.warn(i.format('PF2E_AFFLICTIONER.OPUS.PRIMA_LIMIT', { name: items[0].name, limit }));
         continue;
@@ -821,7 +883,7 @@ export class PoisonLoadoutService {
 
     if (done.length) {
       await ChatMessage.create({
-        content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-flask"></i> ${i.localize('PF2E_AFFLICTIONER.OPUS.TITLE')}</h3><p>${done.join('<br>')}</p><p>${i.format('PF2E_AFFLICTIONER.OPUS.POINTS_LEFT', { count: done.length, left: points })}</p></div>`,
+        content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-flask"></i> ${i.localize('PF2E_AFFLICTIONER.OPUS.TITLE')}</h3><p>${done.join('<br>')}</p><p>${i.format('PF2E_AFFLICTIONER.OPUS.POINTS_LEFT', { count: startPoints - points, left: points })}</p></div>`,
         speaker: ChatMessage.getSpeaker({ actor }),
         whisper: [...new Set([...game.users.filter(u => u.isGM).map(u => u.id), game.user.id])],
       });
@@ -836,7 +898,9 @@ export class PoisonLoadoutService {
     for (const ability of abilities) {
       if (!ability?.isDailyPrep) continue;
       for (const formula of await ability.getPreparedCraftingFormulas()) {
-        if (!byUuid.has(formula.uuid)) byUuid.set(formula.uuid, { uuid: formula.uuid, name: formula.item?.name, item: formula.item });
+        const known = byUuid.get(formula.uuid);
+        if (known) known.quantity += formula.quantity ?? 0;
+        else byUuid.set(formula.uuid, { uuid: formula.uuid, name: formula.item?.name, item: formula.item, quantity: formula.quantity ?? 0 });
       }
     }
     return byUuid;
