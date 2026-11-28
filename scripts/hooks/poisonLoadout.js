@@ -5,6 +5,7 @@ import {
   derivePlan,
   isInjuryPoisonItem,
   targetKind,
+  isSingleDoseTarget,
   SECTION_LIMITS,
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
@@ -335,6 +336,21 @@ export async function renderAlchemySections(actor, root) {
   const i = game.i18n;
   if (pendingPair && pendingPair.actor !== actor) pendingPair = null;
 
+  const targetKeys = new Set(targets.map(t => t.key));
+  const doses = plan.doses.filter(d => targetKeys.has(d.target) && poisonUuids.has(d.uuid));
+  const quantityOf = uuid => poisons.find(f => f.uuid === uuid)?.quantity ?? 0;
+  // A stack whose every dose is in coating/injection sections moves there whole.
+  const movedTo = uuid => {
+    const own = doses.filter(d => d.uuid === uuid);
+    return own.length && quantityOf(uuid) <= own.length ? own[0].target : null;
+  };
+  const sectionOf = uuid => {
+    const moved = movedTo(uuid);
+    if (moved) return moved;
+    const assignment = plan.assignments.find(a => a.uuid === uuid);
+    return assignment && targetKeys.has(assignment.target) ? assignment.target : NOT_APPLIED;
+  };
+
   for (const entry of entries) {
     const list = entry.querySelector(':scope > ol.formula-list');
     if (!list || list.querySelector(':scope > .afl-header')) continue;
@@ -346,6 +362,7 @@ export async function renderAlchemySections(actor, root) {
       (knownPoison && ability.canCraft?.(knownPoison, { warn: false }));
     if (!holdsPoisons) continue;
     const emptySlotRows = Array.from(list.querySelectorAll(':scope > li.formula-item.empty'));
+    const rowFor = uuid => rows.find(row => row.dataset.itemUuid === uuid) ?? null;
 
     entry.classList.add('afl-loadout-entry');
     if (canDouble) entry.style.setProperty('--controls-width', '4.5rem');
@@ -362,25 +379,29 @@ export async function renderAlchemySections(actor, root) {
       bindEntryControls(actor, controls);
     }
 
-    const sectionOf = uuid => {
-      const assignment = plan.assignments.find(a => a.uuid === uuid);
-      return assignment && targets.some(t => t.key === assignment.target) ? assignment.target : NOT_APPLIED;
-    };
     for (const key of [NOT_APPLIED, ...targets.map(t => t.key)]) {
       const target = targets.find(t => t.key === key);
-      const sectionRows = orderSectionRows(rows.filter(row => sectionOf(row.dataset.itemUuid) === key), key, plan);
-      const uuids = sectionRows.map(row => row.dataset.itemUuid);
+      const kind = target?.kind ?? null;
+      let elements;
+      let uuids;
+      if (kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT) {
+        uuids = doses.filter(d => d.target === key).map(d => d.uuid);
+        elements = uuids.map(uuid => (movedTo(uuid) === key && rowFor(uuid)) || doseRow(key, poisons.find(f => f.uuid === uuid)));
+      } else {
+        elements = orderSectionRows(rows.filter(row => sectionOf(row.dataset.itemUuid) === key), key, plan);
+        uuids = elements.map(row => row.dataset.itemUuid);
+      }
       list.appendChild(makeLi('formula-level-header afl-header', key, `
         <div class="item-name"><h3>${escapeHtml(target?.label ?? i.localize(`${K}.NOT_APPLIED`))}</h3></div>
         <div class="afl-header-info">${sectionHeaderInfo(actor, key, plan, poisons, uuids)}</div>`));
-      if (!sectionRows.length) {
-        const placeholder = key === NOT_APPLIED ? `${K}.DROP_NOT_APPLIED` : target.kind === LOADOUT_KINDS.POOL ? `${K}.DROP_POOL` : `${K}.DROP_SLOT`;
+      if (!elements.length) {
+        const placeholder = key === NOT_APPLIED ? `${K}.DROP_NOT_APPLIED` : kind === LOADOUT_KINDS.POOL ? `${K}.DROP_POOL` : `${K}.DROP_SLOT`;
         list.appendChild(makeLi('formula-item empty afl-placeholder', key, `<span>${escapeHtml(i.localize(placeholder))}</span>`));
       }
-      for (const row of sectionRows) {
-        row.dataset.aflTarget = key;
-        list.appendChild(row);
-        decorateRow(actor, row, { key, kind: target?.kind ?? null, uuids, plan, poisons, derived, canDouble });
+      for (const element of elements) {
+        element.dataset.aflTarget = key;
+        list.appendChild(element);
+        decorateRow(actor, element, { key, kind, uuids, plan, poisons, derived, canDouble, doses });
       }
     }
     for (const row of emptySlotRows) list.appendChild(row);
@@ -391,12 +412,49 @@ export async function renderAlchemySections(actor, root) {
   }
 }
 
-function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, canDouble }) {
+/** A single dose in a coating or injection section, drawn like a PF2e formula row. */
+function doseRow(key, formula) {
   const i = game.i18n;
-  const uuid = row.dataset.itemUuid;
+  const li = document.createElement('li');
+  li.className = 'item formula-item afl-dose-row';
+  li.draggable = true;
+  li.dataset.aflDoseUuid = formula.uuid;
+  li.innerHTML = `
+    <div class="item-name">
+      <a class="item-image framed"><img class="item-icon" src="${escapeHtml(formula.img)}"></a>
+      <h4 class="name">${escapeHtml(formula.name)}</h4>
+    </div>
+    <div class="dc"></div>
+    <div class="cost"></div>
+    <div class="quantity"><span class="afl-dose-qty">1</span></div>
+    <div class="item-controls"><a data-afl="remove-dose" data-tooltip="${escapeHtml(i.localize(`${K}.REMOVE_DOSE`))}"><i class="fa-solid fa-xmark"></i></a></div>`;
+  li.addEventListener('dragstart', event => {
+    event.stopPropagation();
+    event.dataTransfer?.setData('text/plain', JSON.stringify({
+      pf2e: { type: 'CraftingFormula', itemUuid: formula.uuid },
+      uuid: formula.uuid,
+      aflDoseFrom: key,
+    }));
+  });
+  return li;
+}
+
+function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, canDouble, doses }) {
+  const i = game.i18n;
+  const uuid = row.dataset.itemUuid ?? row.dataset.aflDoseUuid;
   const formula = poisons.find(f => f.uuid === uuid);
   const dc = row.querySelector(':scope > .dc');
   const cost = row.querySelector(':scope > .cost');
+
+  // PF2e's row shows the doses still on the stack; typed quantities are turned back into totals.
+  const input = row.dataset.itemUuid ? row.querySelector('input[data-craft-quantity]') : null;
+  const elsewhere = doses.filter(d => d.uuid === uuid && d.target !== key).length;
+  if (input && formula && elsewhere > 0) {
+    input.value = String(Math.max(formula.quantity - elsewhere, 0));
+    row.addEventListener('change', event => {
+      if (event.target === input) input.value = String((Number(input.value) || 0) + elsewhere);
+    }, true);
+  }
 
   // Bracket joining a Double Poison's two rows
   let pair = null;
@@ -409,17 +467,24 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   }
   if (dc && position) dc.innerHTML = `<span class="afl-bracket afl-bracket-${position}"></span>`;
 
-  // Short note on where the doses go
   let note = '';
-  if (kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT) {
-    const used = (derived.uses.get(uuid) ?? []).filter(u => u.kind === 'slot').reduce((sum, u) => sum + u.count, 0);
-    const extra = derived.leftover.get(uuid) ?? 0;
-    note = used ? (extra > 0 ? i.format(`${K}.NOTE_DOSE_EXTRA`, { count: used, extra }) : i.format(`${K}.NOTE_DOSE`, { count: used })) : '';
-  } else if (pair && position === 'top') {
+  if (pair && position === 'top') {
     const double = derived.doubles.find(d => d.target === key && d.a === pair.a && d.b === pair.b);
     note = `${saveLabel(pair.saveType || formula?.saveType)} ×${double?.count ?? 0}`;
   }
   if (cost && note) cost.innerHTML = `<span class="afl-note">${escapeHtml(note)}</span>`;
+
+  // A whole stack shown in a coating or injection section still returns there with ✕.
+  if (row.dataset.itemUuid && (kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT)) {
+    const controls = row.querySelector(':scope > .item-controls');
+    if (controls && !controls.querySelector('[data-afl="remove-dose"]')) {
+      const remove = document.createElement('a');
+      remove.dataset.afl = 'remove-dose';
+      remove.dataset.tooltip = i.localize(`${K}.REMOVE_DOSE`);
+      remove.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+      controls.prepend(remove);
+    }
+  }
 
   // 2× button: pick this poison, then its partner, to make a Double Poison
   if (kind !== LOADOUT_KINDS.POOL || !canDouble || !formula) return;
@@ -450,6 +515,8 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   controls.prepend(button);
 }
 
+let dragSource = null; // { uuid, from }: the section a row was dragged out of
+
 function bindDrop(actor, abilitySlug, list) {
   const keyAt = element => {
     const tagged = element?.closest?.('[data-afl-target]');
@@ -458,6 +525,10 @@ function bindDrop(actor, abilitySlug, list) {
   const clear = () => {
     for (const el of list.querySelectorAll('.afl-drop-over')) el.classList.remove('afl-drop-over');
   };
+  list.addEventListener('dragstart', event => {
+    const row = event.target?.closest?.('li[data-afl-target]');
+    dragSource = row ? { uuid: row.dataset.aflDoseUuid ?? row.dataset.itemUuid, from: row.dataset.aflTarget } : null;
+  }, true);
   list.addEventListener('dragover', event => {
     const key = keyAt(event.target);
     if (key === null) return clear();
@@ -471,17 +542,25 @@ function bindDrop(actor, abilitySlug, list) {
     clear();
     const key = keyAt(event.target);
     if (key === null) return;
-    const uuid = formulaUuidFromDrag(readDragData(event));
+    const data = readDragData(event);
+    const uuid = formulaUuidFromDrag(data);
     if (!uuid) return;
     // Keep PF2e from also preparing or re-sorting the formula.
     event.preventDefault();
     event.stopPropagation();
-    await dropFormula(actor, abilitySlug, key, uuid);
+    const from = data.aflDoseFrom ?? (dragSource?.uuid === uuid ? dragSource.from : null);
+    const wholeStack = !data.aflDoseFrom;
+    dragSource = null;
+    await dropFormula(actor, abilitySlug, key, uuid, { from, wholeStack });
   });
 }
 
-/** Prepare the dropped formula if needed, then move it to the section it was dropped on. */
-export async function dropFormula(actor, abilitySlug, targetKey, uuid) {
+/**
+ * Prepare the dropped formula if needed and put it in the section it was dropped on. Coating
+ * and injection sections take one dose off the stack; dropping such a dose anywhere else gives
+ * it back to the stack, and the stack itself only moves when it was the row being dragged.
+ */
+export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = null, wholeStack = true } = {}) {
   const i = game.i18n;
   const ability = actor.crafting?.abilities?.get?.(abilitySlug);
   if (!ability) return false;
@@ -491,30 +570,53 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid) {
     ui.notifications.warn(i.format(`${K}.NOT_INJURY_POISON`, { name: item.name }));
     return false;
   }
+  if (from === targetKey) return false;
   const plan = PoisonLoadoutService.getPlan(actor);
   // Formulas taken out of Advanced Alchemy keep no place in a section.
-  const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
-  const preparedUuids = new Set(poisons.map(f => f.uuid));
+  const prepared = async () => (await PoisonLoadoutService.getPreparedFormulas(actor)).poisons;
+  const before = await prepared();
+  const preparedUuids = new Set(before.map(f => f.uuid));
   plan.assignments = plan.assignments.filter(a => preparedUuids.has(a.uuid) || a.uuid === uuid);
-  if (plan.assignments.find(a => a.uuid === uuid)?.target === targetKey) return false;
-  const limit = targetKey === NOT_APPLIED ? null : SECTION_LIMITS[targetKind(targetKey)];
-  if (limit && plan.assignments.filter(a => a.target === targetKey).length >= limit) {
-    ui.notifications.warn(i.format(`${K}.SECTION_FULL`, { count: limit }));
-    return false;
+  plan.doses = plan.doses.filter(d => preparedUuids.has(d.uuid) || d.uuid === uuid);
+  const fromDose = from && isSingleDoseTarget(from) ? from : null;
+
+  if (isSingleDoseTarget(targetKey)) {
+    if (plan.doses.some(d => d.target === targetKey && d.uuid === uuid)) return false;
+    const limit = SECTION_LIMITS[targetKind(targetKey)];
+    if (plan.doses.filter(d => d.target === targetKey).length >= limit) {
+      ui.notifications.warn(i.format(`${K}.SECTION_FULL`, { count: limit }));
+      return false;
+    }
   }
-  const prepared = (await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid);
-  if (!prepared) {
+
+  if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid)) {
     if (!ability.canCraft(item)) return false;
     await ability.prepareFormula(uuid);
     // PF2e refuses (with its own warning) when the ability has no free slot.
     if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid)) return false;
   }
-
   if (pendingPair?.uuid === uuid) pendingPair = null;
-  plan.assignments = plan.assignments.filter(a => a.uuid !== uuid);
-  if (targetKey !== NOT_APPLIED) plan.assignments.push({ uuid, target: targetKey });
+  if (fromDose) plan.doses = plan.doses.filter(d => !(d.target === fromDose && d.uuid === uuid));
+
+  if (isSingleDoseTarget(targetKey)) {
+    const quantity = (await prepared()).find(f => f.uuid === uuid)?.quantity ?? 0;
+    if (plan.doses.filter(d => d.uuid === uuid).length >= quantity) {
+      ui.notifications.warn(i.format(`${K}.NO_DOSE_LEFT`, { name: item.name }));
+      return false;
+    }
+    plan.doses.push({ target: targetKey, uuid });
+  } else if (!fromDose || wholeStack) {
+    plan.assignments = plan.assignments.filter(a => a.uuid !== uuid);
+    if (targetKey !== NOT_APPLIED) plan.assignments.push({ uuid, target: targetKey });
+  }
   await PoisonLoadoutService.savePlan(actor, plan);
   return true;
+}
+
+export async function removeDose(actor, target, uuid) {
+  const plan = PoisonLoadoutService.getPlan(actor);
+  plan.doses = plan.doses.filter(d => !(d.target === target && d.uuid === uuid));
+  await PoisonLoadoutService.savePlan(actor, plan);
 }
 
 /** A 2× click: pick a poison, pair it with a second pick, or split an existing pair. */
@@ -560,6 +662,14 @@ export async function clickDoublePoison(actor, target, uuid, poisons) {
 }
 
 function bindRowControls(actor, list, poisons) {
+  for (const button of list.querySelectorAll('[data-afl="remove-dose"]')) {
+    button.addEventListener('click', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const row = button.closest('li[data-afl-target]');
+      await removeDose(actor, row.dataset.aflTarget, row.dataset.aflDoseUuid ?? row.dataset.itemUuid);
+    });
+  }
   for (const button of list.querySelectorAll('[data-afl="x2"]')) {
     button.addEventListener('click', async event => {
       event.preventDefault();
@@ -573,7 +683,7 @@ function bindRowControls(actor, list, poisons) {
     select.addEventListener('change', async event => {
       const target = select.closest('[data-afl-target]').dataset.aflTarget;
       const plan = PoisonLoadoutService.getPlan(actor);
-      const [a, b] = plan.assignments.filter(x => x.target === target).map(x => x.uuid);
+      const [a, b] = plan.doses.filter(x => x.target === target).map(x => x.uuid);
       plan.pairs = plan.pairs.filter(p => p.target !== target);
       plan.pairs.push({ target, a, b, saveType: event.currentTarget.value });
       await PoisonLoadoutService.savePlan(actor, plan);

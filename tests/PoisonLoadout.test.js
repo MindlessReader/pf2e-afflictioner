@@ -9,7 +9,7 @@ import {
 import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -210,14 +210,17 @@ function craftDailyPoisons(actor) {
 }
 
 // Shuriken: Mage Bane (4) paired with Clubhead (2) = 2 Double Poisons + 2 Mage Bane.
-// Coating: Cerulean + Oblivion = 1 Double Poison. Injection: 1 Sloughing Toxin, 1 left over.
+// Coating: a dose each of Cerulean + Oblivion = 1 Double Poison. Injection: 1 dose of
+// Sloughing Toxin, whose other dose stays in the inventory.
 const fullPlan = {
   assignments: [
     { uuid: MAGE_BANE.uuid, target: 'pool:shuriken' },
     { uuid: CLUBHEAD.uuid, target: 'pool:shuriken' },
-    { uuid: CERULEAN.uuid, target: 'coat:needle' },
-    { uuid: OBLIVION.uuid, target: 'coat:needle' },
-    { uuid: SLOUGHING.uuid, target: 'inject:needle' },
+  ],
+  doses: [
+    { target: 'coat:needle', uuid: CERULEAN.uuid },
+    { target: 'coat:needle', uuid: OBLIVION.uuid },
+    { target: 'inject:needle', uuid: SLOUGHING.uuid },
   ],
   pairs: [{ target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude' }],
 };
@@ -279,12 +282,21 @@ describe('plan bookkeeping', () => {
     expect(derived.leftover.get(CLUBHEAD.uuid)).toBe(0);
   });
 
-  test('a formula is in one section, and a pair needs both poisons in its section', () => {
+  test('a stack is in one section, single doses are capped per section, pairs need both members', () => {
     const plan = normalizePlan({
-      assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'a', target: 'coat:y' }, { uuid: 'b', target: 'coat:y' }, { target: 't' }],
-      pairs: [{ target: 'pool:x', a: 'a', b: 'b' }, { target: 'coat:y', a: 'b', b: 'b' }],
+      assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'a', target: 'pool:z' }, { target: 't' }],
+      doses: [
+        { target: 'coat:y', uuid: 'a' }, { target: 'coat:y', uuid: 'b' }, { target: 'coat:y', uuid: 'c' },
+        { target: 'inject:y', uuid: 'a' }, { target: 'inject:y', uuid: 'b' },
+      ],
+      pairs: [{ target: 'pool:x', a: 'a', b: 'b' }, { target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
     });
-    expect(plan).toEqual({ assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'b', target: 'coat:y' }], pairs: [], showCraftedShuriken: false });
+    expect(plan).toEqual({
+      assignments: [{ uuid: 'a', target: 'pool:x' }],
+      doses: [{ target: 'coat:y', uuid: 'a' }, { target: 'coat:y', uuid: 'b' }, { target: 'inject:y', uuid: 'a' }],
+      pairs: [{ target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
+      showCraftedShuriken: false,
+    });
   });
 
   test('plans saved by the earlier slot layout carry over', () => {
@@ -292,10 +304,8 @@ describe('plan bookkeeping', () => {
       assignments: [{ uuid: 'mb', target: 'pool:s', partner: 'cl', saveType: 'reflex' }, { uuid: 'cl', target: 'pool:s' }],
       slots: [{ target: 'coat:n', a: 'ce', b: 'ob', saveType: 'will' }, { target: 'inject:n', a: 'sl' }],
     });
-    expect(plan.assignments).toEqual([
-      { uuid: 'ce', target: 'coat:n' }, { uuid: 'ob', target: 'coat:n' }, { uuid: 'sl', target: 'inject:n' },
-      { uuid: 'mb', target: 'pool:s' }, { uuid: 'cl', target: 'pool:s' },
-    ]);
+    expect(plan.assignments).toEqual([{ uuid: 'mb', target: 'pool:s' }, { uuid: 'cl', target: 'pool:s' }]);
+    expect(plan.doses).toEqual([{ target: 'coat:n', uuid: 'ce' }, { target: 'coat:n', uuid: 'ob' }, { target: 'inject:n', uuid: 'sl' }]);
     expect(plan.pairs).toEqual([
       { target: 'coat:n', a: 'ce', b: 'ob', saveType: 'will' },
       { target: 'pool:s', a: 'mb', b: 'cl', saveType: 'reflex' },
@@ -347,7 +357,7 @@ describe('reconcile', () => {
   test('doses the plan no longer wants go back to the inventory, doubles split', async () => {
     const { actor } = await loadedVerana();
 
-    await PoisonLoadoutService.savePlan(actor, { ...fullPlan, assignments: fullPlan.assignments.filter(a => a.target !== 'pool:shuriken') });
+    await PoisonLoadoutService.savePlan(actor, { ...fullPlan, assignments: [], pairs: [] });
     await PoisonLoadoutService.reconcile(actor);
 
     expect(contentsOf(actor, 'pool:shuriken')).toEqual([]);
@@ -357,7 +367,7 @@ describe('reconcile', () => {
   test('a Double Poison over the level limit is skipped with a warning', async () => {
     const actor = makeActor({ level: 13, prepared: [MAGE_BANE, CLUBHEAD] });
     addItem(actor, { _id: 'needle', type: 'weapon', name: 'Green Needle', system: { slug: 'green-needle', traits: { value: ['injection'] } } }, 1);
-    await PoisonLoadoutService.savePlan(actor, { assignments: [{ uuid: MAGE_BANE.uuid, target: 'coat:needle' }, { uuid: CLUBHEAD.uuid, target: 'coat:needle' }] });
+    await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: MAGE_BANE.uuid }, { target: 'coat:needle', uuid: CLUBHEAD.uuid }] });
     addItem(actor, poisonSource('Mage Bane'), 4);
     addItem(actor, poisonSource('Clubhead Poison'), 2);
 
@@ -656,9 +666,11 @@ describe('character sheet', () => {
 
     await renderAlchemySections(actor, root);
 
+    // Cerulean and Oblivion have 1 dose each, so their whole stacks sit in the coating section;
+    // Sloughing Toxin's stack of 2 stays put with 1 left and lends 1 dose to the injection.
     expect(listLayout(root)).toEqual([
       '# none',
-      '- none',
+      'Sloughing Toxin @ none',
       '# coat:needle',
       'Cerulean Scourge @ coat:needle',
       'Oblivion Essence @ coat:needle',
@@ -670,6 +682,20 @@ describe('character sheet', () => {
       'empty slot',
     ]);
     expect(root.querySelector('li.crafting-entry').style.getPropertyValue('--controls-width')).toBe('4.5rem');
+
+    const stack = root.querySelector(`li.formula-item[data-item-uuid="${SLOUGHING.uuid}"]`);
+    const input = stack.querySelector('input[data-craft-quantity]');
+    expect(input.value).toBe('1');
+    const seen = [];
+    input.addEventListener('change', () => seen.push(input.value));
+    input.value = '3';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(seen).toEqual(['4']);
+
+    const dose = root.querySelector(`li.afl-dose-row[data-afl-dose-uuid="${SLOUGHING.uuid}"]`);
+    expect(dose.dataset.aflTarget).toBe('inject:needle');
+    expect(dose.querySelector('.afl-dose-qty').textContent).toBe('1');
+    expect(dose.draggable).toBe(true);
   });
 
   test('rows get brackets, dose notes and 2× buttons in the empty PF2e columns', async () => {
@@ -685,8 +711,8 @@ describe('character sheet', () => {
     expect(row(MAGE_BANE).querySelector('.cost').textContent).toBe('PF2E.SavesFortitudeShort ×2');
     expect(row(MAGE_BANE).querySelector('.item-controls').firstElementChild.className).toBe('afl-x2 afl-x2-paired');
     expect(row(CERULEAN).querySelector('.dc .afl-bracket-top')).not.toBeNull();
-    expect(row(CERULEAN).querySelector('.cost').textContent).toContain('NOTE_DOSE');
-    expect(row(SLOUGHING).querySelector('.cost').textContent).toContain('NOTE_DOSE_EXTRA');
+    expect(row(OBLIVION).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
+    expect(row(CERULEAN).querySelector('[data-afl="remove-dose"]')).not.toBeNull();
     expect(row(CERULEAN).querySelector('.afl-x2')).toBeNull();
     expect(root.querySelector('.afl-header[data-afl-target="coat:needle"]').textContent).toContain('DOUBLE_POISON');
   });
@@ -747,22 +773,54 @@ describe('character sheet', () => {
     expect(munitions.querySelector('.afl-header')).toBeNull();
   });
 
-  test('dropping a formula prepares it if needed and moves it between sections', async () => {
+  test('a stack moves whole, a Green Needle section takes one dose off it and gives it back', async () => {
     const { actor } = setupVerana();
     const mythotoxin = formula('Mythotoxin', 3);
     global.fromUuid = jest.fn(async uuid => (uuid === mythotoxin.uuid ? mythotoxin.item : null));
     const ability = actor.crafting.abilities[0];
+    const plan = () => PoisonLoadoutService.getPlan(actor);
 
     await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', mythotoxin.uuid);
     expect(ability.prepareFormula).toHaveBeenCalledWith(mythotoxin.uuid);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
+    expect(plan().assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
 
-    await dropFormula(actor, 'advanced-alchemy', 'inject:needle', mythotoxin.uuid);
+    await dropFormula(actor, 'advanced-alchemy', 'inject:needle', mythotoxin.uuid, { from: 'pool:shuriken' });
     expect(ability.prepareFormula).toHaveBeenCalledTimes(1);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'inject:needle' }]);
+    expect(plan().assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
+    expect(plan().doses).toEqual([{ target: 'inject:needle', uuid: mythotoxin.uuid }]);
 
-    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([]);
+    await dropFormula(actor, 'advanced-alchemy', 'coat:needle', mythotoxin.uuid, { from: 'inject:needle', wholeStack: false });
+    expect(plan().doses).toEqual([{ target: 'coat:needle', uuid: mythotoxin.uuid }]);
+
+    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid, { from: 'coat:needle', wholeStack: false });
+    expect(plan().doses).toEqual([]);
+    expect(plan().assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
+
+    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid, { from: 'pool:shuriken' });
+    expect(plan().assignments).toEqual([]);
+  });
+
+  test('a stack of one dragged out of a Green Needle section goes where it is dropped', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+
+    await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', CERULEAN.uuid, { from: 'coat:needle', wholeStack: true });
+
+    const plan = PoisonLoadoutService.getPlan(actor);
+    expect(plan.doses.map(d => d.uuid)).toEqual([OBLIVION.uuid, SLOUGHING.uuid]);
+    expect(plan.assignments.find(a => a.uuid === CERULEAN.uuid).target).toBe('pool:shuriken');
+  });
+
+  test('a section cannot take a dose the stack does not have', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'inject:needle', CERULEAN.uuid)).toBe(false);
+    await removeDose(actor, 'inject:needle', SLOUGHING.uuid);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'inject:needle', CERULEAN.uuid)).toBe(false);
+    expect(ui.notifications.warn).toHaveBeenLastCalledWith(expect.stringContaining('NO_DOSE_LEFT'));
   });
 
   test('a full Green Needle section refuses another poison', async () => {
@@ -868,9 +926,10 @@ describe('saved plans', () => {
     });
     global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
 
-    expect(await dropFormula(actor, 'advanced-alchemy', 'none', CERULEAN.uuid)).toBe(true);
-    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', OBLIVION.uuid)).toBe(true);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'none', CERULEAN.uuid, { from: 'coat:needle' })).toBe(true);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', OBLIVION.uuid, { from: 'coat:needle' })).toBe(true);
 
+    expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([]);
     expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([
       { uuid: MAGE_BANE.uuid, target: 'pool:shuriken' },
       { uuid: OBLIVION.uuid, target: 'pool:shuriken' },
@@ -880,11 +939,11 @@ describe('saved plans', () => {
   test('formulas no longer prepared do not fill a section', async () => {
     const { actor } = setupVerana();
     await PoisonLoadoutService.savePlan(actor, {
-      assignments: [{ uuid: 'Compendium.gone.one', target: 'coat:needle' }, { uuid: 'Compendium.gone.two', target: 'coat:needle' }],
+      doses: [{ target: 'coat:needle', uuid: 'Compendium.gone.one' }, { target: 'coat:needle', uuid: 'Compendium.gone.two' }],
     });
     global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
 
     expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', CERULEAN.uuid)).toBe(true);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: CERULEAN.uuid, target: 'coat:needle' }]);
+    expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: CERULEAN.uuid }]);
   });
 });

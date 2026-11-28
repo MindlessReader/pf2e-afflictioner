@@ -284,3 +284,18 @@ li.formula-item > .cost {
   font-size: 1rem;
   opacity: 0.7;
 }
+
+/* A single dose in a coating or injection section, standing in for a PF2e formula row */
+li.formula-item.afl-dose-row .quantity .afl-dose-qty {
+  display: inline-block;
+  width: 1.5rem;
+  text-align: center;
+}
+
+li.formula-item.afl-dose-row {
+  cursor: grab;
+}
+
+.item-controls > a[data-afl="remove-dose"] {
+  margin-right: 0.15rem;
+}

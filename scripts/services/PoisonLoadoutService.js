@@ -85,15 +85,18 @@ export function doseEffect(kind, retrievable, outcome) {
   return retrievable ? DOSE_EFFECT.PENDING : DOSE_EFFECT.SPENT;
 }
 
-// The stored plan says which section each prepared formula is in; the dose counts come from
-// the crafting quantities at the time it is applied.
-//   assignments: [{ uuid, target }] - a formula is in at most one section, in this order
+// The stored plan says where each prepared formula goes; the dose counts come from the
+// crafting quantities at the time it is applied.
+//   assignments: [{ uuid, target }] - the section a formula's stack is in (a shuriken section;
+//     none means crafted normally), one per formula
+//   doses: [{ target, uuid }] - single doses in a coating (up to two) or injection (one)
+//     section, taken off the formula's stack wherever that is
 //   pairs: [{ target, a, b, saveType }] - Double Poisons: two formulas of the same shuriken
-//     section, or the save picked for a coating section's two poisons
+//     section, or the save picked for a coating section's two doses
 export const SECTION_LIMITS = { coat: 2, inject: 1 };
 
 export function emptyPlan() {
-  return { assignments: [], pairs: [], showCraftedShuriken: false };
+  return { assignments: [], doses: [], pairs: [], showCraftedShuriken: false };
 }
 
 export function targetKind(key) {
@@ -102,14 +105,27 @@ export function targetKind(key) {
       : LOADOUT_KINDS.POOL;
 }
 
+export function isSingleDoseTarget(key) {
+  return targetKind(key) !== LOADOUT_KINDS.POOL;
+}
+
 export function normalizePlan(plan) {
   const base = emptyPlan();
   if (!plan || typeof plan !== 'object') return base;
-  const seen = new Set();
   const assignments = [];
+  const assigned = new Set();
+  const doses = [];
+  const addDose = (uuid, target) => {
+    if (!uuid || !target || !isSingleDoseTarget(target)) return;
+    if (doses.some(d => d.target === target && d.uuid === uuid)) return;
+    if (doses.filter(d => d.target === target).length >= SECTION_LIMITS[targetKind(target)]) return;
+    doses.push({ target, uuid });
+  };
   const add = (uuid, target) => {
-    if (!uuid || !target || seen.has(uuid)) return;
-    seen.add(uuid);
+    if (!uuid || !target) return;
+    if (isSingleDoseTarget(target)) return addDose(uuid, target);
+    if (assigned.has(uuid)) return;
+    assigned.add(uuid);
     assignments.push({ uuid, target });
   };
   const pairs = [];
@@ -121,6 +137,7 @@ export function normalizePlan(plan) {
     add(slot?.b, slot?.target);
     if (slot?.a && slot?.b && slot.saveType) pairs.push({ target: slot.target, a: slot.a, b: slot.b, saveType: slot.saveType });
   }
+  for (const dose of Array.isArray(plan.doses) ? plan.doses : []) addDose(dose?.uuid, dose?.target);
   for (const entry of Array.isArray(plan.assignments) ? plan.assignments : []) add(entry?.uuid, entry?.target);
   for (const entry of Array.isArray(plan.assignments) ? plan.assignments : []) {
     if (entry?.partner) pairs.push({ target: entry.target, a: entry.uuid, b: entry.partner, saveType: entry.saveType || null });
@@ -128,25 +145,28 @@ export function normalizePlan(plan) {
   for (const pair of Array.isArray(plan.pairs) ? plan.pairs : []) {
     if (pair?.target && pair.a && pair.b) pairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType || null });
   }
-  // A pair only stands while both formulas are in its section, and each formula is in one pair.
+  // A pair only stands while both formulas are in its section, and each is in one pair there.
   const sectionOf = new Map(assignments.map(entry => [entry.uuid, entry.target]));
+  const inSection = (uuid, target) => isSingleDoseTarget(target)
+    ? doses.some(d => d.target === target && d.uuid === uuid)
+    : sectionOf.get(uuid) === target;
   const paired = new Set();
   const validPairs = [];
   for (const pair of pairs) {
-    if (pair.a === pair.b || sectionOf.get(pair.a) !== pair.target || sectionOf.get(pair.b) !== pair.target) continue;
-    if (paired.has(pair.a) || paired.has(pair.b)) continue;
-    paired.add(pair.a);
-    paired.add(pair.b);
+    if (pair.a === pair.b || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
+    const keys = [`${pair.target}|${pair.a}`, `${pair.target}|${pair.b}`];
+    if (isSingleDoseTarget(pair.target) ? validPairs.some(p => p.target === pair.target) : keys.some(k => paired.has(k))) continue;
+    keys.forEach(k => paired.add(k));
     validPairs.push(pair);
   }
-  return { assignments, pairs: validPairs, showCraftedShuriken: !!plan.showCraftedShuriken };
+  return { assignments, doses, pairs: validPairs, showCraftedShuriken: !!plan.showCraftedShuriken };
 }
 
 /**
- * Turn the plan into dose counts for today's prepared formulas. A coating section uses one dose
- * of each of its (up to two) formulas, an injection section one dose of its formula, and the
- * rest of those batches stay in the inventory. In a shuriken section, paired formulas combine
- * one to one into Double Poisons and every other dose goes on the shuriken as it is.
+ * Turn the plan into dose counts for today's prepared formulas. Coating and injection sections
+ * take their single doses first, from the formula's stack. In a shuriken section, paired
+ * formulas combine one to one into Double Poisons and every other dose of its stacks goes on
+ * the shuriken as it is. Whatever is left stays in the inventory.
  * Returns { pools, doubles, slots, uses, leftover }, where uses maps a formula uuid to
  * [{ target, kind: 'slot'|'double'|'pool', count }].
  */
@@ -165,27 +185,27 @@ export function derivePlan(plan, formulas) {
     list.push({ target, kind, count });
     uses.set(uuid, list);
   };
+
+  const slots = [];
+  const doseTargets = [...new Set(plan.doses.map(d => d.target))];
+  for (const target of doseTargets) {
+    const chosen = plan.doses.filter(d => d.target === target).map(d => d.uuid).filter(uuid => take(uuid, 1));
+    for (const uuid of chosen) use(uuid, target, 'slot', 1);
+    if (chosen.length) {
+      const pair = plan.pairs.find(p => p.target === target);
+      slots.push({ target, a: chosen[0], b: chosen[1] ?? null, saveType: pair?.saveType ?? null });
+    }
+  }
+
   const sections = new Map();
   for (const entry of plan.assignments) {
     if (!remaining.has(entry.uuid)) continue;
     if (!sections.has(entry.target)) sections.set(entry.target, []);
     sections.get(entry.target).push(entry.uuid);
   }
-
-  const slots = [];
   const doubles = [];
   const pools = [];
   for (const [target, uuids] of sections) {
-    const kind = targetKind(target);
-    if (kind !== LOADOUT_KINDS.POOL) {
-      const chosen = uuids.slice(0, SECTION_LIMITS[kind]).filter(uuid => take(uuid, 1));
-      for (const uuid of chosen) use(uuid, target, 'slot', 1);
-      if (chosen.length) {
-        const pair = plan.pairs.find(p => p.target === target);
-        slots.push({ target, a: chosen[0], b: chosen[1] ?? null, saveType: pair?.saveType ?? null });
-      }
-      continue;
-    }
     for (const pair of plan.pairs.filter(p => p.target === target)) {
       const count = Math.min(remaining.get(pair.a) ?? 0, remaining.get(pair.b) ?? 0);
       if (!(count > 0)) continue;
@@ -221,7 +241,7 @@ export class PoisonLoadoutService {
 
   static hasPlan(actor) {
     const plan = this.getPlan(actor);
-    return plan.assignments.length > 0;
+    return plan.assignments.length > 0 || plan.doses.length > 0;
   }
 
   /** Injury poisons and shuriken prepared in daily-prep crafting abilities, summed by formula. */
