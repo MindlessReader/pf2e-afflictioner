@@ -10,8 +10,9 @@
 //   itemKind(item) -> the suffix of the kind of dose an item is ('' for a regular one)
 //   canPair(keyA, keyB) -> why two kinds can't make a Double Poison together, or null
 //   pairable(item, keyA, keyB) -> whether an item may go into that Double Poison (default true)
-//   decorateRow({ actor, row, keys, section, pair, available, plan }) -> add the kind's controls
-//     to an Advanced Alchemy row of doses (keys: the doses that change together)
+//   decorateRow({ actor, row, keys, section, pair, available, plan, totals, formulas }) -> add the
+//     kind's controls to an Advanced Alchemy row of doses (keys: the doses that change together;
+//     totals: batch size by formula uuid; formulas: the prepared formulas by uuid, with their item)
 //
 // Daily crafting steps, run by Perform Daily Crafting and the loadout's Apply now:
 //   { id, needed(actor), before(actor, { crafted }), after(actor, context) }

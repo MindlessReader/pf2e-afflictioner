@@ -427,7 +427,7 @@ export async function renderAlchemySections(actor, root) {
           const keys = doseGroup(element);
           if (keys.length) {
             const available = keys.length === 2 ? 1 : Number(element.dataset.aflAvailable) || 0;
-            doseKinds.decorateRow({ actor, row: element, keys, section: key, pair, available, plan, totals });
+            doseKinds.decorateRow({ actor, row: element, keys, section: key, pair, available, plan, totals, formulas: prepared });
           }
         }
       }
