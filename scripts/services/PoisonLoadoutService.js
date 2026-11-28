@@ -262,9 +262,10 @@ export function normalizePlan(plan) {
     if (same) same.count += count;
     else splits.push({ uuid: split.uuid, target: split.target, count });
   }
+  // A mythic or Prima Materia dose's Double Poison stands where its batch's stack is.
   const inSection = (uuid, target) => isSingleDoseTarget(target)
     ? doses.some(d => d.target === target && d.uuid === uuid)
-    : sectionOf.get(uuid) === target || splits.some(s => s.uuid === uuid && s.target === target);
+    : [uuid, baseUuidOf(uuid)].some(key => sectionOf.get(key) === target || splits.some(s => s.uuid === key && s.target === target));
   const validPairs = [];
   for (const pair of pairs) {
     if (baseUuidOf(pair.a) === baseUuidOf(pair.b) || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
@@ -344,8 +345,10 @@ export function derivePlan(plan, formulas) {
     if (!sections.has(entry.target)) sections.set(entry.target, []);
     sections.get(entry.target).push(entry.uuid);
   }
+  // Every section's Double Poisons before any stack takes the rest, since a mythic or Prima
+  // Materia stack's own section can be another one.
   const doubles = [];
-  for (const [target, uuids] of sections) {
+  for (const [target] of sections) {
     for (const pair of plan.pairs.filter(p => p.target === target)) {
       const count = Math.min(pair.count ?? 1, remaining.get(pair.a) ?? 0, remaining.get(pair.b) ?? 0);
       if (!(count > 0)) continue;
@@ -355,6 +358,8 @@ export function derivePlan(plan, formulas) {
       use(pair.b, target, 'double', count);
       doubles.push({ id: `${target}|${pair.a}|${pair.b}|${pair.saveType}`, target, a: pair.a, b: pair.b, saveType: pair.saveType, count });
     }
+  }
+  for (const [target, uuids] of sections) {
     for (const uuid of uuids) {
       const count = take(uuid, Infinity);
       if (!(count > 0)) continue;

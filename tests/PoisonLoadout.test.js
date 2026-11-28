@@ -12,7 +12,7 @@ import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.j
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
 import { MagnumOpusService } from '../scripts/services/MagnumOpusService.js';
 import { FeatModifierService } from '../scripts/services/FeatModifierService.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpusDose, wrapDailyCrafting } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, toggleOpusDose, toggleOpusDoses, wrapDailyCrafting } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -1311,6 +1311,62 @@ describe('Magnum Opus at daily crafting', () => {
     await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: prima(CERULEAN) }], opus: [{ uuid: CERULEAN.uuid, prima: 'regular' }] });
     expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', SLOUGHING.uuid)).toBe(false);
     expect(ui.notifications.warn).toHaveBeenCalledWith('PF2E_AFFLICTIONER.LOADOUT.PRIMA_BOTH');
+  });
+
+  test('a Green Needle coating\'s two doses take M and PM together, a Mythic Point each', async () => {
+    const { actor } = opusActor({ rollOptions: ['albedo'] });
+    await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: `${CERULEAN.uuid}#mythic` }, { target: 'coat:needle', uuid: OBLIVION.uuid }], opus: [{ uuid: CERULEAN.uuid, mythic: 1 }] });
+    const totals = new Map([[CERULEAN.uuid, 1], [OBLIVION.uuid, 1]]);
+    const keys = () => PoisonLoadoutService.getPlan(actor).doses.map(d => d.uuid);
+    const toggle = what => toggleOpusDoses(actor, keys(), 'coat:needle', what, totals, 2);
+
+    // Mixed: the one not yet mythic joins the other.
+    await toggle('mythic');
+    expect(keys()).toEqual([`${CERULEAN.uuid}#mythic`, `${OBLIVION.uuid}#mythic`]);
+    expect(PoisonLoadoutService.getPlan(actor).opus).toEqual([{ uuid: CERULEAN.uuid, mythic: 1, prima: null }, { uuid: OBLIVION.uuid, mythic: 1, prima: null }]);
+    await toggle('prima');
+    expect(keys()).toEqual([`${CERULEAN.uuid}#mythic#prima`, `${OBLIVION.uuid}#mythic#prima`]);
+    await toggle('mythic');
+    expect(keys()).toEqual([`${CERULEAN.uuid}#prima`, `${OBLIVION.uuid}#prima`]);
+    await toggle('prima');
+    expect(keys()).toEqual([CERULEAN.uuid, OBLIVION.uuid]);
+    expect(PoisonLoadoutService.getPlan(actor).opus).toEqual([]);
+  });
+
+  test('a shuriken Double Poison row has M and PM, which change one of its Double Poisons', async () => {
+    const { actor } = opusActor({ points: 3, rollOptions: ['albedo'] });
+    for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    const root = document.createElement('form');
+    root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
+      <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+        <ol class="directory-list item-list formula-list">${ALL.map(f => `<li class="item formula-item" data-item-uuid="${f.uuid}"><div class="item-name"><h4>${f.item.name}</h4></div><div class="dc"></div><div class="cost"></div><div class="item-controls"></div></li>`).join('')}</ol>
+      </li></ol></div>`;
+    await renderAlchemySections(actor, root);
+    expect([...root.querySelectorAll('li.afl-double-row .afl-opus')].map(b => b.textContent)).toEqual(['M', 'PM']);
+    expect(root.querySelector(`li.afl-dose-row[data-afl-dose-uuid="${CERULEAN.uuid}"]`).dataset.aflGroup).toBe(`${CERULEAN.uuid}|${OBLIVION.uuid}`);
+    for (const f of ALL) delete f.item.system.description;
+
+    const totals = new Map(ALL.map(f => [f.uuid, f.quantity]));
+    const pair = { a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude' };
+    await toggleOpusDoses(actor, [pair.a, pair.b], 'pool:shuriken', 'mythic', totals, 2, { pair });
+    const plan = PoisonLoadoutService.getPlan(actor);
+    expect(plan.pairs.filter(p => p.target === 'pool:shuriken')).toEqual([
+      { target: 'pool:shuriken', a: MAGE_BANE.uuid, b: CLUBHEAD.uuid, saveType: 'fortitude', count: 1 },
+      { target: 'pool:shuriken', a: `${MAGE_BANE.uuid}#mythic`, b: `${CLUBHEAD.uuid}#mythic`, saveType: 'fortitude', count: 1 },
+    ]);
+    expect(plan.opus).toEqual([{ uuid: MAGE_BANE.uuid, mythic: 1, prima: null }, { uuid: CLUBHEAD.uuid, mythic: 1, prima: null }]);
+
+    craftDailyPoisons(actor);
+    await PoisonLoadoutService.prepareDaily(actor);
+    expect(actor.system.resources.mythicPoints.value).toBe(1);
+    const doubles = PoisonLoadoutService.getContainerContents(actor, PoisonLoadoutService.getContainer(actor, 'pool:shuriken'))
+      .filter(item => PoisonLoadoutService.isDoublePoisonItem(item));
+    expect(doubles.map(item => [item.flags[MODULE_ID].doublePoison.components.map(c => c.name).join(' + '), item.system.quantity]).sort()).toEqual([
+      ['Mage Bane + Clubhead Poison', 1],
+      [`${MYTHIC} + PF2E_AFFLICTIONER.OPUS.MYTHIC_NAME:Clubhead Poison`, 1],
+    ]);
+    expect(contentsOf(actor, 'pool:shuriken')).toContain('Mage Bane×2');
   });
 
   test('a poison cannot be doubled with its own mythic stack, on the needle or with 2×', async () => {

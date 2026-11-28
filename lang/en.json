@@ -763,7 +763,10 @@
       "POINTS_LEFT": "{count} Mythic Point(s) spent, {left} left.",
       "COST_CONFIRM": "This spends {total} Mythic Point(s): {mythic} mythic dose(s) and {prima} Prima Materia. You have {points}.",
       "COST_SHORT": "That is {short} more than you have: the doses past your points are crafted without Magnum Opus.",
-      "PRIMA_TAKEN": "Prima Materia is already planned on another dose of this poison."
+      "PRIMA_TAKEN": "Prima Materia is already planned on another dose of this poison.",
+      "MYTHIC_DOUBLE_TOOLTIP": "Mythic Powerful Alchemy on both poisons of this Double Poison, at your class DC with mythic proficiency (DC {dc}). Costs 2 Mythic Points at daily crafting.",
+      "MYTHIC_DOUBLE_BACK": "Make both poisons of this Double Poison regular again.",
+      "PRIMA_DOUBLE_TOOLTIP": "Prima Materia on both poisons of this Double Poison, so it gets stage 0 with stage 1's duration and no maximum duration. Costs 2 Mythic Points at daily crafting. {planned} of {limit} planned."
     }
   }
 }
