@@ -68,7 +68,7 @@ export class WeaponCoatingService {
     }
 
     const allWeapons = this._collectWeapons(speakerActorId, speakerTokenId, targetTokenIds);
-    const weapons = allWeapons.filter(w => w.damageType === 'piercing' || w.damageType === 'slashing');
+    const weapons = allWeapons.filter(w => w.acceptsInjuryPoison);
 
     if (!weapons.length) {
       ui.notifications.warn(i.localize(`${K}.NO_APPLICABLE_WEAPONS`));
@@ -363,7 +363,7 @@ export class WeaponCoatingService {
     };
 
     const allWeapons = this._collectWeapons(speakerActorId, speakerTokenId, targetTokenIds);
-    const weapons = allWeapons.filter(w => w.damageType === 'piercing' || w.damageType === 'slashing');
+    const weapons = allWeapons.filter(w => w.acceptsInjuryPoison);
 
     if (!weapons.length) {
       ui.notifications.warn(i.localize(`${K}.NO_APPLICABLE_WEAPONS`));
@@ -525,7 +525,7 @@ export class WeaponCoatingService {
     }
 
     const allWeapons = this._collectWeapons(speakerActorId, speakerTokenId, targetTokenIds);
-    const weapons = allWeapons.filter(w => w.damageType === 'piercing' || w.damageType === 'slashing');
+    const weapons = allWeapons.filter(w => w.acceptsInjuryPoison);
 
     if (!weapons.length) {
       ui.notifications.warn(i.localize(`${K}.NO_APPLICABLE_WEAPONS`));
@@ -949,6 +949,18 @@ export class WeaponCoatingService {
       ? damageRolls[0]
       : Object.values(damageRolls || {})[0];
     return firstDamageRoll?.damageType || 'unknown';
+  }
+
+  /**
+   * Injury poisons go on piercing or slashing weapons, plus weapons whose text lets them take
+   * poisons anyway: Green Needle "can have poisons applied to it as if it were a weapon that
+   * dealt piercing damage". Other such weapons can set flags.pf2e-afflictioner.acceptsInjuryPoison.
+   */
+  static _acceptsInjuryPoison(weapon) {
+    const damageType = this._getWeaponDamageType(weapon);
+    if (damageType === 'piercing' || damageType === 'slashing') return true;
+    if (weapon?.flags?.[MODULE_ID]?.acceptsInjuryPoison) return true;
+    return weapon?.system?.slug === 'green-needle';
   }
 
   static _getLinkedWeaponId(item) {
@@ -1438,22 +1450,25 @@ export class WeaponCoatingService {
           traits: weapon.system?.traits?.value || [],
           hasInjectionReservoir: this._hasInjectionReservoir(weapon),
           damageType: this._getWeaponDamageType(weapon),
+          acceptsInjuryPoison: this._acceptsInjuryPoison(weapon),
           img: weapon.img || 'icons/svg/sword.svg'
         });
       }
     };
 
     // Speaker's token first
-    if (speakerTokenId) {
-      addWeaponsForToken(canvas.tokens.get(speakerTokenId));
+    const speakerToken = speakerTokenId ? canvas.tokens?.get?.(speakerTokenId) : null;
+    if (speakerToken) {
+      addWeaponsForToken(speakerToken);
     } else if (speakerActorId) {
-      const controlled = canvas.tokens.controlled?.find(t => t.actor?.id === speakerActorId);
-      if (controlled) {
-        addWeaponsForToken(controlled);
-      } else {
-        for (const token of canvas.tokens.placeables) {
-          if (token.actor?.id === speakerActorId) { addWeaponsForToken(token); break; }
-        }
+      const controlled = canvas.tokens?.controlled?.find(t => t.actor?.id === speakerActorId);
+      const placed = controlled || canvas.tokens?.placeables?.find(t => t.actor?.id === speakerActorId);
+      const actor = game.actors?.get?.(speakerActorId);
+      if (placed) {
+        addWeaponsForToken(placed);
+      } else if (actor) {
+        // No token on this scene (item card posted from the sheet): use the actor itself.
+        addWeaponsForToken({ id: null, actor, name: actor.name, document: { actorLink: true } });
       }
     }
 

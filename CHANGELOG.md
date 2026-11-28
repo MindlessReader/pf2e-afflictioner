@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.8.0] - 2026-11-28
+
+### Added
+
+- **Poison Loadout**: A Poison Loadout section on the character sheet's Crafting tab plans where the day's injury poisons go, and is remembered like the prepared formulas. Shuriken take any number of doses per poison; an injection weapon gets a coating section with two slots (filling both makes a Double Poison, checked against the feat's level limit, with the save picked when the poisons' saves differ) and a one-slot injection section. Everything else stays unassigned. A checkbox adds the shuriken being crafted today as targets. Shuriken rows can turn a dose into a Double Poison with a second poison, which then counts as its own entry.
+- **Loadout containers**: Perform Daily Crafting sorts the new poisons by the plan into 0-Bulk containers named after each weapon ("Poisons: Shuriken of Blows", "Poisons: Green Needle: coating", ...); Double Poisons become their own combined item. Apply now re-sorts mid-day after the plan changes. Only daily-prepared doses are moved; anything else put in a container stays there.
+- **Strike row controls**: Shuriken Strikes get a dropdown of the doses in their container. A throw spends the chosen dose on a hit or critical miss and posts the usual apply-poison prompt. The Green Needle row shows its coating and its loaded injection, with an Inject button that posts the inject prompt for the current targets.
+- **Thrower's Bandolier**: Thrown shuriken are counted off the stack. A missed throw keeps its poison, and Retrieve on the Strike row (or `api.retrieveThrownWeapons(actor)` from a macro) returns every thrown shuriken, putting the still-coated ones back in their container. Resting or resetting daily crafting picks thrown shuriken back up. Rerolls replace the first outcome instead of throwing a second shuriken.
+- **Greater Field Discovery**: The spray card lists each creature adjacent to the poisoned target (leaving out the attacker) as its own button, so there's no need to target it first; the target-then-click button stays for anything else.
+
+### Fixed
+
+- **Green Needle coatings**: Weapons that take poisons "as if it were a weapon that dealt piercing damage" (Green Needle, or any weapon with `flags.pf2e-afflictioner.acceptsInjuryPoison`) are offered by Coat Weapon, and a hit no longer throws the coating away as the wrong damage type.
+- **Load Injection without a token**: Coat Weapon and Load Injection list the speaker's weapons from the actor when it has no token on the current scene, instead of finding no weapons.
+
 ## [3.7.8] - 2026-11-27
 
 ### Added

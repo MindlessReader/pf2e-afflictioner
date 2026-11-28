@@ -353,23 +353,27 @@ function registerApplyWeaponPoisonHandler(root) {
 }
 
 function registerPoisonSprayHandler(root) {
-  const btn = root.querySelector('.affliction-spray-exposure');
-  if (!btn || !game.user.isGM) return;
+  const buttons = Array.from(root.querySelectorAll('.affliction-spray-exposure'));
+  if (!buttons.length || !game.user.isGM) return;
 
-  btn.addEventListener('click', async () => {
-    const targets = Array.from(game.user.targets ?? []);
-    if (targets.length === 0) {
-      ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.FEATS.SPRAY_NO_TARGET'));
-      return;
-    }
+  // The poison sprays onto one creature, so any button used disables the rest.
+  for (const btn of buttons) {
+    btn.addEventListener('click', async () => {
+      const chosen = btn.dataset.targetTokenId ? globalThis.canvas?.tokens?.get?.(btn.dataset.targetTokenId) : null;
+      const targets = chosen ? [chosen] : Array.from(game.user.targets ?? []);
+      if (targets.length === 0) {
+        ui.notifications.warn(game.i18n.localize('PF2E_AFFLICTIONER.FEATS.SPRAY_NO_TARGET'));
+        return;
+      }
 
-    const afflictionData = JSON.parse(decodeURIComponent(btn.dataset.afflictionData));
-    const { AfflictionService } = await import('../services/AfflictionService.js');
-    for (const target of targets) {
-      await AfflictionService.promptInitialSave(target, { ...afflictionData });
-    }
-    btn.disabled = true;
-  });
+      const afflictionData = JSON.parse(decodeURIComponent(btn.dataset.afflictionData));
+      const { AfflictionService } = await import('../services/AfflictionService.js');
+      for (const target of targets) {
+        await AfflictionService.promptInitialSave(target, { ...afflictionData });
+      }
+      for (const other of buttons) other.disabled = true;
+    });
+  }
 }
 
 function registerApplyWeaponInjectionHandler(root) {
@@ -394,6 +398,10 @@ function registerApplyWeaponInjectionHandler(root) {
       if (storageTarget) {
         const { removeInjection } = await import('../stores/WeaponCoatingStore.js');
         await removeInjection(storageTarget, weaponId);
+        if (btn.dataset.loadoutItemId) {
+          const { PoisonLoadoutService } = await import('../services/PoisonLoadoutService.js');
+          await PoisonLoadoutService.consumeLoadoutItem(storageTarget.actor ?? storageTarget, btn.dataset.loadoutItemId);
+        }
         const { AfflictionManager } = await import('../managers/AfflictionManager.js');
         if (AfflictionManager.currentInstance) AfflictionManager.currentInstance.render({ force: true });
       }

@@ -79,6 +79,18 @@ export class Pf2eAfflictionerApi {
   static refreshAllIndicators() {
     VisualService.refreshAllIndicators();
   }
+
+  /** Thrower's Bandolier activation: thrown loadout shuriken return, misses still coated. */
+  static async retrieveThrownWeapons(actor) {
+    const { PoisonLoadoutService } = await import('./services/PoisonLoadoutService.js');
+    return PoisonLoadoutService.retrieveThrown(actor);
+  }
+
+  /** Re-sort today's poisons into the loadout containers by the actor's plan. */
+  static async applyPoisonLoadout(actor) {
+    const { PoisonLoadoutService } = await import('./services/PoisonLoadoutService.js');
+    return PoisonLoadoutService.reconcile(actor);
+  }
 }
 
 export const api = Pf2eAfflictionerApi;

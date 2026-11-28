@@ -1,0 +1,118 @@
+/**
+ * PF2e Afflictioner - Poison Loadout
+ * Crafting tab plan and Strike row controls on the PF2e character sheet
+ */
+.afl-loadout > .action-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.afl-loadout > .action-header h3 {
+  flex: 1;
+  margin: 0;
+}
+
+.afl-loadout .afl-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--font-size-12, 12px);
+  white-space: nowrap;
+}
+
+.afl-loadout .afl-apply {
+  flex: 0 0 auto;
+  width: auto;
+  line-height: 1.5;
+  padding: 0 0.5rem;
+}
+
+.afl-loadout-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.35rem 0.5rem;
+}
+
+.afl-loadout-target h4 {
+  margin: 0 0 0.2rem;
+  font-weight: 600;
+}
+
+.afl-loadout .afl-row,
+.afl-loadout .afl-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.75rem;
+}
+
+.afl-loadout .afl-row img {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+}
+
+.afl-loadout .afl-row .afl-name {
+  flex: 1;
+}
+
+.afl-loadout .afl-row .afl-count {
+  min-width: 1.5rem;
+  text-align: center;
+}
+
+.afl-loadout .afl-row a {
+  cursor: pointer;
+}
+
+.afl-loadout select {
+  width: auto;
+  max-width: 100%;
+}
+
+.afl-loadout .afl-warning {
+  color: var(--color-level-error, #b30000);
+  font-size: var(--font-size-12, 12px);
+}
+
+.afl-loadout .afl-chip {
+  display: inline-block;
+  margin: 0 0.25rem 0.2rem 0;
+  padding: 0 0.4rem;
+  border: 1px solid var(--color-border-light-tertiary, #999);
+  border-radius: 3px;
+}
+
+.afl-loadout .afl-chip.afl-over {
+  color: var(--color-level-error, #b30000);
+  border-color: currentColor;
+}
+
+.afl-loadout .afl-hint {
+  font-style: italic;
+  opacity: 0.8;
+}
+
+.afl-strike-poison {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.afl-strike-poison select {
+  width: auto;
+  max-width: 14rem;
+  height: 1.5rem;
+}
+
+.afl-strike-poison .use-action {
+  width: auto;
+}
+
+.afl-strike-poison .afl-slot-info {
+  font-size: var(--font-size-12, 12px);
+}

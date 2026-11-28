@@ -9,6 +9,7 @@ import { getSystemFlags } from '../systemCompat.js';
 import { FeatsService } from '../services/FeatsService.js';
 import { shouldSkipPromptAffliction } from '../utils.js';
 import { RecoveryRestrictionService } from '../services/RecoveryRestrictionService.js';
+import { PoisonLoadoutService, DOSE_EFFECT } from '../services/PoisonLoadoutService.js';
 
 const processedAttackMessageIds = new Set();
 
@@ -474,6 +475,7 @@ async function postInjectionHitPrompt(actor, weapon, injection, flags, gmWhisper
                     data-actor-uuid="${actor.uuid || actor.id}"
                     data-token-id="${storageTokenId(storageTarget)}"
                     data-weapon-id="${weaponId}"
+                    data-loadout-item-id="${injection.loadoutItemId || ''}"
                     data-affliction-data="${encodeURIComponent(JSON.stringify(buttonAfflictionData))}">
               <i class="fas fa-syringe"></i> ${i.format(`${K}.INJECTION_APPLY_BTN`, { targetName: target.name })}
             </button>
@@ -495,6 +497,19 @@ async function postInjectionHitPrompt(actor, weapon, injection, flags, gmWhisper
   });
 }
 
+/** The Inject button on the Strike row: post the inject prompt for the user's current targets. */
+export async function postLoadoutInjectionPrompt(actor, weapon) {
+  const injection = PoisonLoadoutService.getLoadedInjection(actor, weapon);
+  if (!injection) return false;
+  await postInjectionHitPrompt(actor, weapon, injection, {}, getGmWhisper(), weapon.id, actor);
+  return true;
+}
+
+function isLoadoutProcessor() {
+  const activeGM = game.users?.activeGM;
+  return !activeGM || activeGM.id === game.user.id;
+}
+
 async function handleAttackRoll(_message, flags) {
   let weapon = await resolveAttackWeapon(_message, flags);
   if (!weapon) return;
@@ -509,7 +524,11 @@ async function handleAttackRoll(_message, flags) {
 
   const gmWhisper = game.users.filter(u => u.isGM).map(u => u.id);
   let handled = false;
-  const injectionRecord = findStoredWeaponData(storageTarget, actor, weapon, _message, flags, WeaponCoatingStore.getInjections);
+  let injectionRecord = findStoredWeaponData(storageTarget, actor, weapon, _message, flags, WeaponCoatingStore.getInjections);
+  if (!injectionRecord.data) {
+    const loaded = PoisonLoadoutService.getLoadedInjection(actor, weapon);
+    if (loaded) injectionRecord = { weaponId: weapon.id, data: loaded };
+  }
   const injection = injectionRecord.data;
   if (
     injection &&
@@ -521,7 +540,16 @@ async function handleAttackRoll(_message, flags) {
     handled = true;
   }
 
-  const coatingRecord = findStoredWeaponData(storageTarget, actor, weapon, _message, flags, WeaponCoatingStore.getCoatings);
+  let coatingRecord = findStoredWeaponData(storageTarget, actor, weapon, _message, flags, WeaponCoatingStore.getCoatings);
+  let loadout = null;
+  if (!coatingRecord.data && isLoadoutProcessor()) {
+    loadout = await PoisonLoadoutService.resolveStrike(actor, weapon, outcome, {
+      messageId: _message?.id ?? null,
+      isReroll: !!flags.context?.isReroll,
+    });
+    if (loadout?.repeat) return true;
+    if (loadout) coatingRecord = { weaponId: weapon.id, data: loadout.coating };
+  }
   const coating = coatingRecord.data;
   if (!coating) {
     if (actor.type === 'hazard') {
@@ -557,10 +585,7 @@ async function handleAttackRoll(_message, flags) {
       return true;
     }
 
-    const damageType = WeaponCoatingService._getWeaponDamageType(weapon);
-    const hasPiercingOrSlashing = damageType === 'piercing' || damageType === 'slashing';
-
-    if (hasPiercingOrSlashing) {
+    if (WeaponCoatingService._acceptsInjuryPoison(weapon) || loadout) {
       // Blowgun Poisoner: if the attacker critted with a blowgun and has the feat, degrade target's initial save
       const weaponTraits = weapon.system?.traits?.value ?? [];
       const isBlowgunStrike = weaponTraits.includes('blowgun') || weapon.system?.slug === 'blowgun';
@@ -586,7 +611,7 @@ async function handleAttackRoll(_message, flags) {
 
       // Sticky Poison: DC 17 flat check to retain poison on successful hit
       let stickyPoisonSuccess = false;
-      if (FeatsService.hasStickyPoison(actor)) {
+      if (!loadout && FeatsService.hasStickyPoison(actor)) {
         stickyPoisonSuccess = await rollStickyPoisonFlatCheck(actor, weapon, coating, 17, gmWhisper);
       }
 
@@ -645,6 +670,20 @@ async function handleAttackRoll(_message, flags) {
       }
       return true;
     }
+  } else if (loadout) {
+    const i = game.i18n;
+    const key = {
+      [DOSE_EFFECT.STAYS]: 'PF2E_AFFLICTIONER.WEAPON_COATING.MISS',
+      [DOSE_EFFECT.PENDING]: 'PF2E_AFFLICTIONER.LOADOUT.MISS_RETRIEVABLE',
+      [DOSE_EFFECT.SPENT]: outcome === DEGREE_OF_SUCCESS.CRITICAL_FAILURE
+        ? 'PF2E_AFFLICTIONER.WEAPON_COATING.CRIT_MISS'
+        : 'PF2E_AFFLICTIONER.LOADOUT.MISS_LOST',
+    }[loadout.effect];
+    await ChatMessage.create({
+      content: `<div class="pf2e-afflictioner-save-request"><p>${i.format(key, { actorName, weaponName, poisonName })}</p></div>`,
+      whisper: gmWhisper
+    });
+    return true;
   } else if (outcome === DEGREE_OF_SUCCESS.FAILURE) {
     const i = game.i18n;
     const K = 'PF2E_AFFLICTIONER.WEAPON_COATING';

@@ -424,14 +424,39 @@ export class AfflictionChatService {
       delete sprayData[key];
     }
     const entityName = token?.name || actor?.name || 'Unknown';
+    const encoded = encodeURIComponent(JSON.stringify(sprayData));
+    const adjacent = this.getSprayCandidates(token, affliction);
+    const candidateButtons = adjacent.map(candidate => `
+        <button class="affliction-spray-exposure" data-affliction-data="${encoded}" data-target-token-id="${candidate.id}" style="width: 100%; padding: 8px; margin-top: 6px;">
+          <i class="fas fa-biohazard"></i> ${game.i18n.format('PF2E_AFFLICTIONER.FEATS.SPRAY_BUTTON_TARGET', { tokenName: candidate.name })}
+        </button>`).join('');
     await this.postFeatNote(token, actor, {
       icon: 'fa-spray-can',
       heading: game.i18n.format('PF2E_AFFLICTIONER.FEATS.SPRAY_HEADING', { afflictionName: affliction.name }),
       body: `
-        <p>${game.i18n.format('PF2E_AFFLICTIONER.FEATS.SPRAY_NOTE', { tokenName: entityName })}</p>
-        <button class="affliction-spray-exposure" data-affliction-data="${encodeURIComponent(JSON.stringify(sprayData))}" style="width: 100%; padding: 8px; margin-top: 6px;">
+        <p>${game.i18n.format(adjacent.length ? 'PF2E_AFFLICTIONER.FEATS.SPRAY_NOTE_ADJACENT' : 'PF2E_AFFLICTIONER.FEATS.SPRAY_NOTE', { tokenName: entityName })}</p>
+        ${candidateButtons}
+        <button class="affliction-spray-exposure" data-affliction-data="${encoded}" style="width: 100%; padding: 8px; margin-top: 6px;">
           <i class="fas fa-biohazard"></i> ${game.i18n.localize('PF2E_AFFLICTIONER.FEATS.SPRAY_BUTTON')}
         </button>`
+    });
+  }
+
+  /** Creatures adjacent to the poisoned token, leaving out the token and the attacker's own tokens. */
+  static getSprayCandidates(token, affliction) {
+    const placeables = globalThis.canvas?.tokens?.placeables ?? [];
+    if (!token || typeof token.distanceTo !== 'function') return [];
+    const originUuid = affliction?.originActorUuid;
+    const originId = affliction?.originActorId;
+    return placeables.filter(other => {
+      if (!other?.actor || other === token || other.id === token.id) return false;
+      if (originUuid && other.actor.uuid === originUuid) return false;
+      if (originId && other.actor.id === originId) return false;
+      try {
+        return token.distanceTo(other) <= 5;
+      } catch {
+        return false;
+      }
     });
   }
 
