@@ -117,11 +117,13 @@ function makeActor({ level = 19, feats = ['double-poison'], prepared = [] } = {}
       });
     },
     crafting: {
+      getFormulas: async () => prepared,
       abilities: Object.assign([{
         slug: 'advanced-alchemy',
         isDailyPrep: true,
         getPreparedCraftingFormulas: async () => prepared,
         canCraft: () => true,
+        label: 'Advanced Alchemy',
         prepareFormula: jest.fn(async uuid => {
           const item = global.fromUuid ? await global.fromUuid(uuid) : null;
           prepared.push({ uuid, quantity: 3, item });
@@ -650,6 +652,42 @@ describe('character sheet', () => {
     const clubheadNote = section('none').querySelector(`.afl-row-extra[data-uuid="${CLUBHEAD.uuid}"] .afl-usage`).textContent;
     expect(clubheadNote).toContain('USE_TARGET');
     expect(clubheadNote).toContain('USE_DOUBLE');
+  });
+
+  test('works in a slot-prepared Advanced Alchemy entry and leaves other abilities alone', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    actor.crafting.abilities.push({ slug: 'munitions-crafter', isDailyPrep: true, getPreparedCraftingFormulas: async () => [], canCraft: () => false });
+    const root = document.createElement('form');
+    root.innerHTML = `
+      <div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
+        <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+          <ol class="directory-list item-list formula-list">
+            <li class="item formula-item" data-item-uuid="${MAGE_BANE.uuid}" data-ability="advanced-alchemy" data-is-formula></li>
+            <li class="formula-item empty"><a data-action="prepare-formula">Empty Slot</a></li>
+          </ol>
+        </li>
+        <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="munitions-crafter">
+          <ol class="directory-list item-list formula-list"></ol>
+        </li>
+      </ol></div>`;
+
+    await renderAlchemySections(actor, root);
+
+    const [alchemy, munitions] = root.querySelectorAll('li.crafting-entry');
+    expect(alchemy.querySelector('.afl-section[data-target="pool:shuriken"] li.formula-item').dataset.itemUuid).toBe(MAGE_BANE.uuid);
+    expect(alchemy.querySelector('ol.formula-list').lastElementChild.classList.contains('empty')).toBe(true);
+    expect(munitions.querySelector('.afl-alchemy')).toBeNull();
+  });
+
+  test('a drop that PF2e refuses for lack of slots is not assigned', async () => {
+    const { actor } = setupVerana();
+    const mythotoxin = formula('Mythotoxin', 3);
+    global.fromUuid = jest.fn(async () => mythotoxin.item);
+    actor.crafting.abilities[0].prepareFormula = jest.fn(async () => {});
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', null, mythotoxin.uuid)).toBe(false);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([]);
   });
 
   test('dropping a formula prepares it if needed and assigns it', async () => {

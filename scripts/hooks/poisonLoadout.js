@@ -260,7 +260,8 @@ function usageNote(uses, sectionKey, targets, leftover) {
 }
 
 export async function renderAlchemySections(actor, root) {
-  const entries = Array.from(root.querySelectorAll('.tab.crafting li.alchemical-entry[data-ability], [data-tab="crafting"] li.alchemical-entry[data-ability]'));
+  // Alchemical (reagent) and slot-prepared abilities render the same rows inside different entries.
+  const entries = Array.from(root.querySelectorAll('[data-tab="crafting"] li.crafting-entry[data-container-type="craftingEntry"][data-ability]'));
   if (!entries.length) return;
   const { poisons, shuriken } = await PoisonLoadoutService.getPreparedFormulas(actor);
   const plan = PoisonLoadoutService.getPlan(actor);
@@ -270,12 +271,20 @@ export async function renderAlchemySections(actor, root) {
   const complete = !!actor.flags?.pf2e?.dailyCraftingComplete;
   const canDouble = WeaponCoatingService._canUseDoublePoison(actor);
   const i = game.i18n;
+  const knownPoison = (await actor.crafting?.getFormulas?.() ?? []).find(f => isInjuryPoisonItem(f.item))?.item ?? null;
+  const poisonUuids = new Set(poisons.map(f => f.uuid));
 
-  for (const entry of new Set(entries)) {
+  for (const entry of entries) {
     const list = entry.querySelector(':scope > ol.formula-list');
     if (!list || list.querySelector(':scope > .afl-alchemy')) continue;
     const abilitySlug = entry.dataset.ability;
-    const rows = Array.from(list.querySelectorAll(':scope > li.formula-item'));
+    const ability = actor.crafting?.abilities?.get?.(abilitySlug);
+    if (!ability?.isDailyPrep) continue;
+    const rows = Array.from(list.querySelectorAll(':scope > li.formula-item[data-item-uuid]'));
+    const holdsPoisons = rows.some(row => poisonUuids.has(row.dataset.itemUuid)) ||
+      (knownPoison && ability.canCraft?.(knownPoison, { warn: false }));
+    if (!holdsPoisons) continue;
+    const emptySlotRows = Array.from(list.querySelectorAll(':scope > li.formula-item.empty'));
 
     const sectionKeys = [NOT_APPLIED, ...targets.map(t => t.key)];
     const sectionHtml = key => {
@@ -297,6 +306,7 @@ export async function renderAlchemySections(actor, root) {
       </div>
       ${sectionKeys.map(sectionHtml).join('')}`;
     list.appendChild(container);
+    for (const row of emptySlotRows) list.appendChild(row);
     isolate(container);
 
     // Move PF2e's own rows into their sections; their controls keep working since PF2e
@@ -408,6 +418,8 @@ export async function dropFormula(actor, abilitySlug, targetKey, slotKey, uuid) 
   if (!prepared) {
     if (!ability.canCraft(item)) return false;
     await ability.prepareFormula(uuid);
+    // PF2e refuses (with its own warning) when the ability has no free slot.
+    if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid)) return false;
   }
 
   const plan = PoisonLoadoutService.getPlan(actor);
