@@ -139,7 +139,10 @@ export function doseEffect(kind, retrievable, outcome) {
 //   pairs: [{ target, a, b, saveType, count }] - in a shuriken section, `count` Double Poisons
 //     each made of one dose of two formulas whose stacks are in that section (a formula can be
 //     in several pairs); in a coating section, the save picked for its two doses
+//   splits: [{ uuid, target, count }] - `count` single doses of a formula kept in another
+//     stack section (a shuriken section, or none = not applied) than its own stack
 export const SECTION_LIMITS = { coat: 2, inject: 1 };
+export const NOT_APPLIED = 'none';
 
 //   opus: [{ uuid, mythic, primaMateria }] - Magnum Opus improvements baked into the formula's
 //     items at daily crafting: `mythic` of its doses at the mythic DC, a Mythic Point each
@@ -147,7 +150,7 @@ export const SECTION_LIMITS = { coat: 2, inject: 1 };
 const WHOLE_BATCH = 99;
 
 export function emptyPlan() {
-  return { assignments: [], doses: [], pairs: [], opus: [], showCraftedShuriken: false };
+  return { assignments: [], doses: [], pairs: [], splits: [], opus: [], showCraftedShuriken: false };
 }
 
 export function targetKind(key) {
@@ -199,9 +202,19 @@ export function normalizePlan(plan) {
   // A pair only stands while both formulas are in its section. Shuriken pairs of the same two
   // poisons and save add up; a coating section has one pair, its save.
   const sectionOf = new Map(assignments.map(entry => [entry.uuid, entry.target]));
+  // Doses split off into the stack's own section are just part of the stack again.
+  const splits = [];
+  for (const split of Array.isArray(plan.splits) ? plan.splits : []) {
+    const count = Math.floor(Number(split?.count) || 0);
+    if (!split?.uuid || !split.target || isSingleDoseTarget(split.target) || count < 1) continue;
+    if ((sectionOf.get(split.uuid) ?? NOT_APPLIED) === split.target) continue;
+    const same = splits.find(s => s.uuid === split.uuid && s.target === split.target);
+    if (same) same.count += count;
+    else splits.push({ uuid: split.uuid, target: split.target, count });
+  }
   const inSection = (uuid, target) => isSingleDoseTarget(target)
     ? doses.some(d => d.target === target && d.uuid === uuid)
-    : sectionOf.get(uuid) === target;
+    : sectionOf.get(uuid) === target || splits.some(s => s.uuid === uuid && s.target === target);
   const validPairs = [];
   for (const pair of pairs) {
     if (baseUuidOf(pair.a) === baseUuidOf(pair.b) || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
@@ -223,7 +236,7 @@ export function normalizePlan(plan) {
     if (!mythic && !entry.primaMateria) continue;
     opus.push({ uuid: entry.uuid, mythic, primaMateria: !!entry.primaMateria });
   }
-  return { assignments, doses, pairs: validPairs, opus, showCraftedShuriken: !!plan.showCraftedShuriken };
+  return { assignments, doses, pairs: validPairs, splits, opus, showCraftedShuriken: !!plan.showCraftedShuriken };
 }
 
 /**
@@ -262,14 +275,25 @@ export function derivePlan(plan, formulas) {
     }
   }
 
+  // Split-off doses next, then each section's Double Poisons, then the stacks take the rest.
+  const pools = [];
+  for (const split of plan.splits ?? []) {
+    const count = take(split.uuid, split.count);
+    if (!(count > 0)) continue;
+    use(split.uuid, split.target, 'split', count);
+    if (split.target !== NOT_APPLIED) pools.push({ target: split.target, uuid: split.uuid, count });
+  }
+
   const sections = new Map();
+  for (const split of plan.splits ?? []) {
+    if (split.target !== NOT_APPLIED && !sections.has(split.target)) sections.set(split.target, []);
+  }
   for (const entry of plan.assignments) {
     if (!remaining.has(entry.uuid)) continue;
     if (!sections.has(entry.target)) sections.set(entry.target, []);
     sections.get(entry.target).push(entry.uuid);
   }
   const doubles = [];
-  const pools = [];
   for (const [target, uuids] of sections) {
     for (const pair of plan.pairs.filter(p => p.target === target)) {
       const count = Math.min(pair.count ?? 1, remaining.get(pair.a) ?? 0, remaining.get(pair.b) ?? 0);

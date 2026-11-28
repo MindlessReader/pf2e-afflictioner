@@ -314,6 +314,7 @@ describe('plan bookkeeping', () => {
       pairs: [{ target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
       opus: [],
       showCraftedShuriken: false,
+      splits: [],
     });
   });
 
@@ -842,24 +843,45 @@ describe('character sheet', () => {
     await dropFormula(actor, 'advanced-alchemy', 'coat:needle', mythotoxin.uuid, { from: 'inject:needle', wholeStack: false });
     expect(plan().doses).toEqual([{ target: 'coat:needle', uuid: mythotoxin.uuid }]);
 
-    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid, { from: 'coat:needle', wholeStack: false });
+    // The dose stays in the section it is dropped on, apart from its stack.
+    await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid, { from: 'coat:needle' });
     expect(plan().doses).toEqual([]);
     expect(plan().assignments).toEqual([{ uuid: mythotoxin.uuid, target: 'pool:shuriken' }]);
+    expect(plan().splits).toEqual([{ uuid: mythotoxin.uuid, target: 'none', count: 1 }]);
 
     await dropFormula(actor, 'advanced-alchemy', 'none', mythotoxin.uuid, { from: 'pool:shuriken' });
     expect(plan().assignments).toEqual([]);
   });
 
-  test('a stack of one dragged out of a Green Needle section goes where it is dropped', async () => {
+  test('a dose dragged out of a Green Needle section stays where it is dropped, apart from its stack', async () => {
     const { actor } = setupVerana();
-    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    await PoisonLoadoutService.savePlan(actor, { ...fullPlan, assignments: [...fullPlan.assignments, { uuid: SLOUGHING.uuid, target: 'pool:shuriken' }] });
     global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+    const plan = () => PoisonLoadoutService.getPlan(actor);
 
-    await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', CERULEAN.uuid, { from: 'coat:needle', wholeStack: true });
+    await dropFormula(actor, 'advanced-alchemy', 'none', SLOUGHING.uuid, { from: 'inject:needle' });
+    expect(plan().doses.map(d => d.uuid)).toEqual([CERULEAN.uuid, OBLIVION.uuid]);
+    expect(plan().splits).toEqual([{ uuid: SLOUGHING.uuid, target: 'none', count: 1 }]);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+    const derived = derivePlan(plan(), poisons);
+    expect(derived.pools.filter(p => p.uuid === SLOUGHING.uuid)).toEqual([{ target: 'pool:shuriken', uuid: SLOUGHING.uuid, count: 1 }]);
 
-    const plan = PoisonLoadoutService.getPlan(actor);
-    expect(plan.doses.map(d => d.uuid)).toEqual([OBLIVION.uuid, SLOUGHING.uuid]);
-    expect(plan.assignments.find(a => a.uuid === CERULEAN.uuid).target).toBe('pool:shuriken');
+    const root = sheetRoot(ALL);
+    await renderAlchemySections(actor, root);
+    const split = root.querySelector(`li.afl-split-row[data-afl-split-uuid="${SLOUGHING.uuid}"]`);
+    expect(split.dataset.aflTarget).toBe('none');
+    expect(split.querySelector('.afl-split-qty').textContent).toBe('1');
+    expect(root.querySelector(`li[data-item-uuid="${SLOUGHING.uuid}"] input[data-craft-quantity]`).value).toBe('1');
+
+    // Dragged back to its stack's section it joins the stack again; ✕ on a dose sends it to not
+    // applied, which for a stack already there is the stack.
+    await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', SLOUGHING.uuid, { from: 'none', split: true });
+    expect(plan().splits).toEqual([]);
+    await removeDose(actor, 'coat:needle', CERULEAN.uuid);
+    expect(plan().splits).toEqual([]);
+    await dropFormula(actor, 'advanced-alchemy', 'inject:needle', MAGE_BANE.uuid, { from: 'pool:shuriken' });
+    await removeDose(actor, 'inject:needle', MAGE_BANE.uuid);
+    expect(plan().splits).toEqual([{ uuid: MAGE_BANE.uuid, target: 'none', count: 1 }]);
   });
 
   test('a section cannot take a dose the stack does not have', async () => {
@@ -980,10 +1002,8 @@ describe('saved plans', () => {
     expect(await dropFormula(actor, 'advanced-alchemy', 'pool:shuriken', OBLIVION.uuid, { from: 'coat:needle' })).toBe(true);
 
     expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([]);
-    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([
-      { uuid: MAGE_BANE.uuid, target: 'pool:shuriken' },
-      { uuid: OBLIVION.uuid, target: 'pool:shuriken' },
-    ]);
+    expect(PoisonLoadoutService.getPlan(actor).assignments).toEqual([{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }]);
+    expect(PoisonLoadoutService.getPlan(actor).splits).toEqual([{ uuid: OBLIVION.uuid, target: 'pool:shuriken', count: 1 }]);
   });
 
   test('formulas no longer prepared do not fill a section', async () => {

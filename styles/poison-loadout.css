@@ -282,14 +282,16 @@ li.formula-item > .cost {
 /* A single dose in a coating or injection section, or a batch's mythic stack, standing in for
    a PF2e formula row */
 li.formula-item.afl-dose-row .quantity .afl-dose-qty,
-li.formula-item.afl-mythic-row .quantity .afl-dose-qty {
+li.formula-item.afl-mythic-row .quantity .afl-dose-qty,
+li.formula-item.afl-split-row .quantity .afl-dose-qty {
   display: inline-block;
   width: 1.5rem;
   text-align: center;
 }
 
 li.formula-item.afl-dose-row,
-li.formula-item.afl-mythic-row {
+li.formula-item.afl-mythic-row,
+li.formula-item.afl-split-row {
   cursor: grab;
 }
 
