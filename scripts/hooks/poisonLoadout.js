@@ -17,6 +17,7 @@ import {
 } from '../services/PoisonLoadoutService.js';
 import { WeaponCoatingService } from '../services/WeaponCoatingService.js';
 import { MagnumOpusService } from '../services/MagnumOpusService.js';
+import { NihilExtraneumService } from '../services/NihilExtraneumService.js';
 
 const K = 'PF2E_AFFLICTIONER.LOADOUT';
 const WRAPPED = Symbol.for(`${MODULE_ID}.poisonLoadoutWrapped`);
@@ -60,21 +61,30 @@ export function registerPoisonLoadoutHooks() {
 
 /**
  * Ask before daily crafting (or Apply now) spends Mythic Points on Magnum Opus, saying how many
- * and how many short Verana is. True when there is nothing to spend or the player goes ahead.
+ * and how many short Verana is; Sweet Quintessence covers a shortfall where it can. Returns
+ * { sweet } (its uses) when there is nothing to spend or the player goes ahead, else null.
  */
 export async function confirmOpusCost(actor, { crafted }) {
   const cost = await PoisonLoadoutService.opusCost(actor, { crafted });
-  if (!cost.total) return true;
+  if (!cost.total) return { sweet: 0 };
   const i = game.i18n;
+  const short = cost.total - cost.points;
+  const sweet = MagnumOpusService.sweetQuintessenceUses(actor, short, cost.points);
   let content = `<p>${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.COST_CONFIRM', cost))}</p>`;
-  if (cost.total > cost.points) {
-    content += `<p><strong>${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.COST_SHORT', { short: cost.total - cost.points }))}</strong></p>`;
+  if (sweet) {
+    content += `<p><strong>${escapeHtml(i.format('PF2E_AFFLICTIONER.SWEET.CONFIRM', { short, uses: sweet, dc: MagnumOpusService.classDC(actor) ?? '?' }))}</strong></p>`;
+  } else if (short > 0) {
+    content += `<p><strong>${escapeHtml(i.format('PF2E_AFFLICTIONER.OPUS.COST_SHORT', { short }))}</strong></p>`;
+    if (MagnumOpusService.sweetQuintessenceRestores(actor) > 1 && cost.points < 1) {
+      content += `<p>${escapeHtml(i.localize('PF2E_AFFLICTIONER.SWEET.NO_POINT'))}</p>`;
+    }
   }
-  return !!(await foundry.applications.api.DialogV2.confirm({
+  const ok = await foundry.applications.api.DialogV2.confirm({
     window: { title: i.localize('PF2E_AFFLICTIONER.OPUS.TITLE') },
     content,
     rejectClose: false,
-  }));
+  });
+  return ok ? { sweet } : null;
 }
 
 /**
@@ -89,11 +99,20 @@ export function wrapDailyCrafting() {
   const perform = proto.performDailyCrafting;
   proto.performDailyCrafting = async function (...args) {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
-    if (!wasComplete && this.actor && !(await confirmOpusCost(this.actor, { crafted: false }))) return null;
+    const confirmed = !wasComplete && this.actor ? await confirmOpusCost(this.actor, { crafted: false }) : { sweet: 0 };
+    if (!confirmed) return null;
+    // Prima Materia from yesterday ends with these daily preparations.
+    if (!wasComplete && this.actor) {
+      try {
+        await NihilExtraneumService.endPrimaMateriaEffects(this.actor);
+      } catch (error) {
+        console.error('PF2e Afflictioner | Ending Prima Materia effects failed:', error);
+      }
+    }
     const result = await perform.apply(this, args);
     if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.needsDailyWork(this.actor)) {
       try {
-        await PoisonLoadoutService.prepareDaily(this.actor);
+        await PoisonLoadoutService.prepareDaily(this.actor, { sweet: confirmed.sweet });
       } catch (error) {
         console.error('PF2e Afflictioner | Poison loadout failed after daily crafting:', error);
       }
@@ -362,7 +381,8 @@ export async function renderAlchemySections(actor, root) {
   // the not-applied section.
   const variants = poisons.filter(f => f.baseUuid);
   if (opus) {
-    const others = Array.from(opus.items.values()).filter(f => !poisonUuids.has(f.uuid) && MagnumOpusService.hasSave(f.item));
+    const others = Array.from(opus.items.values()).filter(f => !poisonUuids.has(f.uuid) &&
+      (MagnumOpusService.hasSave(f.item) || Array.from(f.item?.system?.traits?.value ?? []).includes('alchemical')));
     variants.push(...splitOpusFormulas(others, plan).filter(f => f.baseUuid));
   }
   // Doses of each batch on its other kinds' rows, which PF2e's row leaves out.
@@ -670,7 +690,7 @@ function decorateOpus(row, plan, opus) {
       : i.format(`PF2E_AFFLICTIONER.OPUS.${double ? 'MYTHIC_DOUBLE_TOOLTIP' : 'MYTHIC_TOOLTIP'}`, { dc: opus.mythicDC });
     buttons.push(button('mythic', 'M', on, !on && available < 1, tooltip));
   }
-  if (items.every(item => Array.from(item.system?.traits?.value ?? []).includes('poison'))) {
+  if (items.every(item => Array.from(item.system?.traits?.value ?? []).includes('alchemical'))) {
     const on = parts.every(part => part.prima);
     const planned = plan.opus.filter(o => o.prima).length;
     const adding = parts.filter(part => !part.prima);
@@ -1069,8 +1089,9 @@ function bindEntryControls(actor, controls) {
   controls.querySelector('[data-afl="apply"]')?.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
-    if (!(await confirmOpusCost(actor, { crafted: true }))) return;
-    await PoisonLoadoutService.prepareDaily(actor);
+    const confirmed = await confirmOpusCost(actor, { crafted: true });
+    if (!confirmed) return;
+    await PoisonLoadoutService.prepareDaily(actor, { sweet: confirmed.sweet });
     ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });
 }

@@ -1240,6 +1240,27 @@ describe('Magnum Opus at daily crafting', () => {
     expect(mythicRow.previousElementSibling.dataset.itemUuid).toBe(CLUBHEAD.uuid);
     for (const f of ALL) delete f.item.system.description;
   });
+  test('short of Mythic Points, daily crafting drinks Sweet Quintessence as often as confirmed and sums it up', async () => {
+    const { actor } = opusActor({ points: 1, rollOptions: ['rubedo'] });
+    actor._items.push(new FakeItem(actor, { type: 'feat', name: 'Sweet Quintessence', system: { slug: 'sweet-quintessence' } }));
+    actor.system.attributes = { doomed: { value: 2, max: 4 } };
+    addItem(actor, withCheck(MAGE_BANE), 4);
+    await PoisonLoadoutService.savePlan(actor, { opus: [{ uuid: MAGE_BANE.uuid, mythic: 3 }] });
+    const results = [{ save: 30, degree: 1, rolled: 40, damage: 40, doomed: 1 }, { save: 45, degree: 2, rolled: 30, damage: 15, doomed: 0 }];
+    const drink = jest.spyOn(MagnumOpusService, 'drinkSweetQuintessence').mockImplementation(async () => results.shift());
+    expect(MagnumOpusService.sweetQuintessenceUses(actor, 2, 1)).toBe(2);
+
+    await PoisonLoadoutService.prepareDaily(actor, { sweet: 2 });
+    drink.mockRestore();
+
+    expect(looseNames(actor)).toEqual(['Mage Bane×1', `${MYTHIC}×3`]);
+    expect(actor.system.resources.mythicPoints.value).toBe(0);
+    const summary = ChatMessage.create.mock.calls.map(([data]) => data.content).find(content => content.includes('SWEET.TITLE'));
+    expect(summary).toContain('PF2E_AFFLICTIONER.SWEET.LINE:1,30');
+    expect(summary).toContain('PF2E_AFFLICTIONER.SWEET.TOTAL:55,1');
+    expect(ui.notifications.warn).not.toHaveBeenCalledWith(expect.stringContaining('NO_POINTS'));
+  });
+
   test('daily crafting says up front how many Mythic Points Magnum Opus will spend', async () => {
     const { actor } = opusActor({ points: 2, rollOptions: [] });
     for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };

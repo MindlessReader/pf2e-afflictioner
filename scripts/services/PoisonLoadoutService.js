@@ -3,6 +3,7 @@ import { AfflictionParser } from './AfflictionParser.js';
 import { WeaponCoatingService } from './WeaponCoatingService.js';
 import { MagnumOpusService, OPUS_FLAG } from './MagnumOpusService.js';
 import { FeatsService } from './FeatsService.js';
+import { NihilExtraneumService } from './NihilExtraneumService.js';
 
 // Poison Loadout: daily-prepared injury poisons are planned onto weapons from the Crafting tab.
 // Each target is a 0-Bulk container on the actor; its contents are the doses on that weapon.
@@ -838,10 +839,10 @@ export class PoisonLoadoutService {
    * Everything after Perform Daily Crafting, written to the actor in one batch: Powerful
    * Alchemy and Magnum Opus baked into the new items, then the loadout sorted.
    */
-  static async prepareDaily(actor) {
+  static async prepareDaily(actor, { sweet = 0 } = {}) {
     return this.batch(actor, async () => {
       await this.bakePowerfulAlchemy(actor);
-      await this.bakeOpus(actor);
+      await this.bakeOpus(actor, { sweet });
       if (this.hasPlan(actor)) await this.reconcile(actor);
     });
   }
@@ -922,7 +923,7 @@ export class PoisonLoadoutService {
    * Materia goes on one dose, split off and named for it, up to the albedo/rubedo limit.
    * Items already baked are left alone, so running it again charges nothing.
    */
-  static async bakeOpus(actor) {
+  static async bakeOpus(actor, { sweet = 0 } = {}) {
     const plan = this.getPlan(actor);
     if (!plan.opus.length) return [];
     const { poisons } = await this.getPreparedFormulas(actor);
@@ -931,7 +932,16 @@ export class PoisonLoadoutService {
     const done = [];
     const startPoints = MagnumOpusService.mythicPoints(actor);
     let points = startPoints;
+    // Sweet Quintessence, `sweet` times as the confirmation said: drunk when one point is left,
+    // it turns that point into its restored points.
+    let sweetLeft = sweet;
+    const drinks = [];
     const spend = async () => {
+      if (points === 1 && sweetLeft > 0) {
+        sweetLeft -= 1;
+        drinks.push(await MagnumOpusService.drinkSweetQuintessence(actor));
+        points += MagnumOpusService.sweetQuintessenceRestores(actor) - 1;
+      }
       if (points < 1) return false;
       points -= 1;
       await this._updateActor(actor, { 'system.resources.mythicPoints.value': points });
@@ -995,12 +1005,15 @@ export class PoisonLoadoutService {
       const source = this._itemSource(item, 1);
       source.name = name;
       source.flags = { ...(source.flags ?? {}), [MODULE_ID]: { ...(source.flags?.[MODULE_ID] ?? {}), [OPUS_FLAG]: { ...opusOf(item), primaMateria: true, formulaUuid: entry.uuid } } };
+      // Taking an item you used on yourself puts you under Prima Materia (Nihil Extraneum).
+      if (!traitsOf(item).includes('poison')) await NihilExtraneumService.addPrimaMateriaEffect(actor, source);
       await this.removeDoses(item, 1);
       await this._create(actor, source);
       active += 1;
       done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_PRIMA', { name: item.name }));
     }
 
+    if (drinks.length) await this._postSweetQuintessence(actor, drinks);
     if (done.length) {
       await ChatMessage.create({
         content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-flask"></i> ${i.localize('PF2E_AFFLICTIONER.OPUS.TITLE')}</h3><p>${done.join('<br>')}</p><p>${i.format('PF2E_AFFLICTIONER.OPUS.POINTS_LEFT', { count: startPoints - points, left: points })}</p></div>`,
@@ -1009,6 +1022,30 @@ export class PoisonLoadoutService {
       });
     }
     return done;
+  }
+
+  /** Sum up the uses of Sweet Quintessence for the player to apply: damage and Doomed are not applied. */
+  static async _postSweetQuintessence(actor, drinks) {
+    const i = game.i18n;
+    const degrees = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
+    const lines = drinks.map((drink, index) => i.format('PF2E_AFFLICTIONER.SWEET.LINE', {
+      n: index + 1,
+      save: drink.save ?? '?',
+      result: i.localize(`PF2E.Check.Result.Degree.Check.${degrees[drink.degree] ?? 'failure'}`),
+      damage: drink.damage,
+      rolled: drink.rolled,
+    }));
+    const damage = drinks.reduce((sum, drink) => sum + drink.damage, 0);
+    const doomed = drinks.reduce((sum, drink) => sum + drink.doomed, 0);
+    let total = i.format('PF2E_AFFLICTIONER.SWEET.TOTAL', { damage, doomed, dc: MagnumOpusService.classDC(actor) ?? '?' });
+    const current = Number(actor?.system?.attributes?.doomed?.value ?? 0);
+    const cap = NihilExtraneumService.doomedCap(actor);
+    if (doomed && current + doomed > cap && NihilExtraneumService.isProtected(actor)) total += ` ${i.format('PF2E_AFFLICTIONER.SWEET.NIHIL', { cap })}`;
+    await ChatMessage.create({
+      content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-droplet"></i> ${i.localize('PF2E_AFFLICTIONER.SWEET.TITLE')}</h3><p>${lines.join('<br>')}</p><p><strong>${total}</strong></p></div>`,
+      speaker: ChatMessage.getSpeaker({ actor }),
+      whisper: [...new Set([...game.users.filter(u => u.isGM).map(u => u.id), game.user.id])],
+    });
   }
 
   /** Every prepared formula's item, poisons or not, by uuid. */

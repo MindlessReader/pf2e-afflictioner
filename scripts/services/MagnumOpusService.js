@@ -56,6 +56,37 @@ export class MagnumOpusService {
     return Number(actor?.system?.resources?.mythicPoints?.value ?? 0);
   }
 
+  /** Mythic Points a use of Sweet Quintessence restores (2 once Rubedo is perfected); 0 without the feat. */
+  static sweetQuintessenceRestores(actor) {
+    if (!FeatsService.hasFeat(actor, 'sweet-quintessence')) return 0;
+    return (actor?.getRollOptions?.() ?? []).includes('rubedo') ? 2 : 1;
+  }
+
+  /**
+   * Uses of Sweet Quintessence that cover `short` missing Mythic Points: each costs 1 and
+   * restores its points, so only a net gain helps, and the first needs a point to spend.
+   */
+  static sweetQuintessenceUses(actor, short, points) {
+    const gain = this.sweetQuintessenceRestores(actor) - 1;
+    if (!(short > 0) || gain < 1 || points < 1) return 0;
+    return Math.ceil(short / gain);
+  }
+
+  /**
+   * Drink one philosopher's quintessence: a Fortitude save against your class DC, 8d8 spirit
+   * damage (basic save) and Doomed +1 on a failure. Rolled without a chat card each; the caller
+   * sums them up. Returns { save, degree, rolled, damage, doomed }.
+   */
+  static async drinkSweetQuintessence(actor) {
+    const dc = this.classDC(actor);
+    const roll = await actor?.saves?.fortitude?.roll?.({ dc: { value: dc }, createMessage: false, skipDialog: true });
+    const degree = Number(roll?.degreeOfSuccess ?? roll?.options?.degreeOfSuccess ?? 1);
+    const damageRoll = await new Roll('8d8').evaluate();
+    const rolled = Number(damageRoll.total);
+    const damage = [rolled * 2, rolled, Math.floor(rolled / 2), 0][degree] ?? rolled;
+    return { save: roll?.total ?? null, degree, rolled, damage, doomed: degree <= 1 ? 1 : 0 };
+  }
+
   /** What an item carries: { mythicDC: number|true|false, primaMateria: boolean } */
   static itemOpus(item) {
     const baked = item?.flags?.[MODULE_ID]?.[OPUS_FLAG] ?? {};

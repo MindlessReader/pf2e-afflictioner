@@ -767,6 +767,19 @@
       "MYTHIC_DOUBLE_TOOLTIP": "Mythic Powerful Alchemy on both poisons of this Double Poison, at your class DC with mythic proficiency (DC {dc}). Costs 2 Mythic Points at daily crafting.",
       "MYTHIC_DOUBLE_BACK": "Make both poisons of this Double Poison regular again.",
       "PRIMA_DOUBLE_TOOLTIP": "Prima Materia on both poisons of this Double Poison, so it gets stage 0 with stage 1's duration and no maximum duration. Costs 2 Mythic Points at daily crafting. {planned} of {limit} planned."
+    },
+    "NIHIL": {
+      "DOOMED_CAPPED": "Nihil Extraneum: {name}'s Doomed stays at {cap}, below the value that would kill.",
+      "PRIMA_EFFECT_NAME": "Effect: Prima Materia ({name})",
+      "PRIMA_EFFECT_DESCRIPTION": "You are under the effect of an item enhanced by Apply Prima Materia, until your next daily preparations."
+    },
+    "SWEET": {
+      "TITLE": "Sweet Quintessence",
+      "CONFIRM": "Sweet Quintessence covers the {short} missing: you drink philosopher's quintessence {uses} time(s), each a Fortitude save against your class DC {dc} for 8d8 spirit damage (basic save) and Doomed +1 on a failure. The saves are rolled for you and summed up in chat; apply the damage and Doomed yourself.",
+      "NO_POINT": "Sweet Quintessence needs a Mythic Point to start with, and you have none.",
+      "LINE": "{n}. Fortitude {save}, {result}: {damage} spirit damage (rolled {rolled})",
+      "TOTAL": "Total: {damage} spirit damage and Doomed +{doomed} (DC {dc}). Not applied.",
+      "NIHIL": "Nihil Extraneum keeps Doomed at {cap} at most."
     }
   }
 }
