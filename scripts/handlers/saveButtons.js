@@ -24,10 +24,16 @@ function getAfflictionTraitRollOptions(affliction) {
   ];
 }
 
-/** One-shot feat modifiers stored on the affliction (Pinpoint Poisoner, Coral Detoxification...). */
+/**
+ * Modifiers stored on the affliction: one-shot feat modifiers (Pinpoint Poisoner, Coral
+ * Detoxification...) and ones that last for every save (Mythotoxin against mythic creatures).
+ */
 export function buildSaveRollModifiers(affliction) {
   const Modifier = game.pf2e?.Modifier;
-  const stored = Array.isArray(affliction?.saveModifiers) ? affliction.saveModifiers : [];
+  const stored = [
+    ...(Array.isArray(affliction?.saveModifiers) ? affliction.saveModifiers : []),
+    ...(Array.isArray(affliction?.persistentSaveModifiers) ? affliction.persistentSaveModifiers : []),
+  ];
   if (!Modifier || stored.length === 0) return [];
   return stored.map(m => new Modifier({ label: m.label, modifier: m.value, type: m.type || 'circumstance' }));
 }

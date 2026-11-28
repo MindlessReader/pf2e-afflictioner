@@ -36,6 +36,11 @@ export class FeatModifierService {
     return Math.max(dc, Math.min(dc + amount, classDC));
   }
 
+  static isMythic(actor) {
+    const traits = actor?.traits ?? actor?.system?.traits?.value ?? [];
+    return typeof traits.has === 'function' ? traits.has('mythic') : Array.from(traits).includes('mythic');
+  }
+
   static isOffGuard(actor) {
     if (actor?.hasCondition?.('off-guard')) return true;
     return !!actor?.itemTypes?.condition?.some?.(c => c.slug === 'off-guard' || c.system?.slug === 'off-guard');
@@ -95,6 +100,14 @@ export class FeatModifierService {
       if (hasGreaterFieldDiscovery && hasTrait(data, 'infused') && hasTrait(data, 'injury')) {
         data.sprayOnFailedInitialSave = true;
       }
+    }
+
+    // Mythotoxin: mythic creatures take a circumstance penalty to every save against it.
+    if (data.mythicSavePenalty > 0 && this.isMythic(targetActor)) {
+      data.persistentSaveModifiers = [
+        ...(data.persistentSaveModifiers || []),
+        { label: game.i18n.format(`${K}.MYTHIC_SAVE_PENALTY`, { name: data.name }), value: -data.mythicSavePenalty, type: 'circumstance' },
+      ];
     }
 
     if (hasHeritage(targetActor, 'stronggut-shisk') && (isPoison || hasTrait(data, 'disease'))) {

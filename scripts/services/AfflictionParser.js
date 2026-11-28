@@ -35,6 +35,25 @@ export class AfflictionParser {
   }
 
   static parseFromItem(item) {
+    const data = this.parseItemAffliction(item);
+    if (data) {
+      const penalty = this.extractMythicSavePenalty(item?.system?.description?.value);
+      if (penalty) data.mythicSavePenalty = penalty;
+    }
+    return data;
+  }
+
+  /**
+   * Mythotoxin and the like: "Mythic creatures take a –2 circumstance penalty to saves against
+   * mythotoxin." Returns the penalty's size, or 0.
+   */
+  static extractMythicSavePenalty(description) {
+    const text = String(description || '').replace(/<[^>]*>/g, ' ');
+    const match = text.match(/mythic creatures take an?\s+(?:[–—−-]|&ndash;|&minus;|&mdash;)\s*(\d+)\s+circumstance penalty to (?:their )?sav(?:es|ing throws)/i);
+    return match ? Number(match[1]) : 0;
+  }
+
+  static parseItemAffliction(item) {
     const type = this.getAfflictionType(item);
 
     if (!type) return null;

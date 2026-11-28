@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Thrower's Bandolier**: Thrown shuriken are counted off the stack. A missed throw keeps its poison, and Retrieve on the Strike row (or `api.retrieveThrownWeapons(actor)` from a macro) returns every thrown shuriken, putting the still-coated ones back in their container. Resting or resetting daily crafting picks thrown shuriken back up. Rerolls replace the first outcome instead of throwing a second shuriken.
 - **Greater Field Discovery**: The spray card lists each creature adjacent to the poisoned target (leaving out the attacker) as its own button, so there's no need to target it first; the target-then-click button stays for anything else.
 
+- **Mythic save penalty**: Poisons whose text says "Mythic creatures take a –N circumstance penalty to saves against …" (Mythotoxin) give a creature with the mythic trait that penalty on every save against them, initial and stage saves, also as part of a Double Poison.
+
 ### Fixed
 
 - **Green Needle coatings**: Weapons that take poisons "as if it were a weapon that dealt piercing damage" (Green Needle, or any weapon with `flags.pf2e-afflictioner.acceptsInjuryPoison`) are offered by Coat Weapon, and a hit no longer throws the coating away as the wrong damage type.

@@ -1136,6 +1136,7 @@ export class WeaponCoatingService {
       dc: Math.min(first.dc || second.dc || 0, second.dc || first.dc || 0),
       saveType: saveType || first.saveType || second.saveType || 'fortitude',
       isVirulent: !!first.isVirulent && !!second.isVirulent,
+      mythicSavePenalty: Math.max(first.mythicSavePenalty || 0, second.mythicSavePenalty || 0) || undefined,
       stages: Array.from({ length: stageCount }, (_unused, index) => {
         const firstStage = first.stages[index];
         const secondStage = second.stages[index];

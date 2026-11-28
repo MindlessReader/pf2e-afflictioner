@@ -348,7 +348,8 @@
       "POISON_DRINKER_HEADING": "Poison Drinker: {afflictionName}",
       "POISON_DRINKER_NOTE": "{tokenName} critically succeeded and can use Poison Drinker to regain Hit Points and a meal's nourishment.",
       "SPRAY_NOTE_ADJACENT": "{tokenName}'s wound sprays poison onto an adjacent creature (attacker's choice; can be skipped). Choose the creature below, or target another one and use the last button.",
-      "SPRAY_BUTTON_TARGET": "Expose {tokenName}"
+      "SPRAY_BUTTON_TARGET": "Expose {tokenName}",
+      "MYTHIC_SAVE_PENALTY": "{name} (mythic creature)"
     },
     "DEGREES": {
       "CRITICAL_SUCCESS": "Critical Success",
