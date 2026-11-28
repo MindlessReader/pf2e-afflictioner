@@ -1115,8 +1115,9 @@ export class PoisonLoadoutService {
           continue;
         }
         while (missing > 0) {
-          // A Prima Materia dose stays single: its stage 0 does not carry into a Double Poison.
-          const pairable = uuid => loose(uuid).filter(item => !opusOf(item).primaMateria && !MagnumOpusService.itemOpus(item).primaMateria);
+          // Prima Materia's stage 0 only carries into a Double Poison of two Prima Materia doses.
+          const bothPrima = parseOpusKey(want.a).prima && parseOpusKey(want.b).prima;
+          const pairable = uuid => loose(uuid).filter(item => bothPrima || !MagnumOpusService.itemOpus(item).primaMateria);
           const [first] = pairable(want.a);
           const second = pairable(want.b).find(item => item !== first || quantityOf(item) > 1);
           if (!first || !second) break;

@@ -1285,6 +1285,34 @@ describe('Magnum Opus at daily crafting', () => {
     expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: CERULEAN.uuid }]);
   });
 
+  test('two Prima Materia doses on the needle make a Double Poison with stage 0; a mixed pair is refused', async () => {
+    const { actor } = opusActor({ points: 2, rollOptions: ['albedo'] });
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+    await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: CERULEAN.uuid }, { target: 'coat:needle', uuid: OBLIVION.uuid }] });
+    await toggleOpusDose(actor, CERULEAN.uuid, 'coat:needle', 'prima', 1, 2);
+    await toggleOpusDose(actor, OBLIVION.uuid, 'coat:needle', 'prima', 1, 2);
+    const prima = f => `${f.uuid}#prima`;
+    expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: prima(CERULEAN) }, { target: 'coat:needle', uuid: prima(OBLIVION) }]);
+
+    addItem(actor, poisonSource('Cerulean Scourge'), 1);
+    addItem(actor, poisonSource('Oblivion Essence'), 1);
+    const stagesOf = jest.spyOn(PoisonLoadoutService, 'getItemAffliction').mockImplementation((_actor, item) => ({
+      name: item.name, dc: 30, saveType: 'fortitude', traits: ['poison'],
+      stages: [{ number: 1, effects: 'x', duration: { value: 1, unit: 'round' } }],
+      ...(MagnumOpusService.itemOpus(item).primaMateria ? { hasPrimaMateria: true, stageZero: { number: 0 } } : {}),
+    }));
+    await PoisonLoadoutService.prepareDaily(actor);
+    stagesOf.mockRestore();
+
+    const [double] = PoisonLoadoutService.getContainerContents(actor, PoisonLoadoutService.getContainer(actor, 'coat:needle'));
+    expect(PoisonLoadoutService.isDoublePoisonItem(double)).toBe(true);
+    expect(double.flags[MODULE_ID].doublePoison.afflictionData).toMatchObject({ hasPrimaMateria: true, stageZero: { number: 0 } });
+
+    await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: prima(CERULEAN) }], opus: [{ uuid: CERULEAN.uuid, prima: 'regular' }] });
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', SLOUGHING.uuid)).toBe(false);
+    expect(ui.notifications.warn).toHaveBeenCalledWith('PF2E_AFFLICTIONER.LOADOUT.PRIMA_BOTH');
+  });
+
   test('a poison cannot be doubled with its own mythic stack, on the needle or with 2×', async () => {
     const { actor } = opusActor();
     await PoisonLoadoutService.savePlan(actor, {

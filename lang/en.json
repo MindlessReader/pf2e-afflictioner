@@ -741,7 +741,7 @@
       "X2_PAIR_WITH": "Pair with {poisonName}",
       "SECTION_FULL": "That section holds {count} poison(s); move one out first.",
       "SAME_POISON": "A Double Poison needs two different poisons; a mythic dose is still the same poison.",
-      "PRIMA_NO_DOUBLE": "A Prima Materia dose stays single: its stage 0 does not carry into a Double Poison.",
+      "PRIMA_BOTH": "Prima Materia's stage 0 carries into a Double Poison only when both poisons have it.",
       "NO_DOSE_LEFT": "{name} has no dose left for this section; raise its quantity first.",
       "REMOVE_DOSE": "Give this dose back to its stack",
       "DOUBLE_ROW": "{first} + {second}",

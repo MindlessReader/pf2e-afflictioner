@@ -314,8 +314,11 @@ function sectionHeaderInfo(actor, key, plan, poisons, rowsInSection) {
   const [first, second] = rowsInSection.map(uuid => poisons.find(f => f.uuid === uuid));
   let html = escapeHtml(i.localize(`${K}.DOUBLE_POISON`));
   const problem = first && second ? PoisonLoadoutService.doublePoisonProblem(actor, first, second) : null;
-  if (problem) {
-    html = `<i class="fa-solid fa-triangle-exclamation afl-warning" data-tooltip="${escapeHtml(PoisonLoadoutService.describeProblem(problem))}"></i> ${html}`;
+  // Prima Materia on one of the two, while the other is still to get it, gives no stage 0.
+  const warning = problem ? PoisonLoadoutService.describeProblem(problem)
+    : first && second && !!first.prima !== !!second.prima ? i.localize(`${K}.PRIMA_BOTH`) : null;
+  if (warning) {
+    html = `<i class="fa-solid fa-triangle-exclamation afl-warning" data-tooltip="${escapeHtml(warning)}"></i> ${html}`;
   }
   const saved = plan.pairs.find(p => p.target === key)?.saveType;
   if (first && second && first.saveType !== second.saveType) {
@@ -588,8 +591,7 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   const mythicQty = row.querySelector('.afl-mythic-qty');
   if (mythicQty && formula) mythicQty.textContent = String(Math.max(formula.quantity - elsewhere, 0));
   if (mythicQty) row.dataset.aflAvailable = mythicQty.textContent;
-  // Two coating doses are a Double Poison, which Prima Materia does not carry into.
-  if (kind === LOADOUT_KINDS.COAT && uuids.length === 2) row.dataset.aflPaired = '1';
+
 
   // Bracket joining the coating section's two doses into its Double Poison
   if (dc && kind === LOADOUT_KINDS.COAT && uuids.length === 2 && canDouble) {
@@ -610,9 +612,9 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   if (picking && pendingPair.uuid === uuid) {
     state = 'pending';
     tooltip = i.localize(`${K}.X2_CANCEL`);
-  } else if (formula.prima) {
+  } else if (picking && !!parseOpusKey(pendingPair.uuid).prima !== !!formula.prima) {
     state = 'disabled';
-    tooltip = i.localize(`${K}.PRIMA_NO_DOUBLE`);
+    tooltip = i.localize(`${K}.PRIMA_BOTH`);
   } else if (picking && baseUuidOf(pendingPair.uuid) === baseUuidOf(uuid)) {
     state = 'disabled';
     tooltip = i.localize(`${K}.SAME_POISON`);
@@ -662,8 +664,7 @@ function decorateOpus(row, plan, opus) {
     let disabled = false;
     if (!prima) {
       if (entry.prima) tooltip = i.localize('PF2E_AFFLICTIONER.OPUS.PRIMA_TAKEN');
-      else if (row.dataset.aflPaired) tooltip = i.localize('PF2E_AFFLICTIONER.LOADOUT.PRIMA_NO_DOUBLE');
-      disabled = available < 1 || !!entry.prima || !!row.dataset.aflPaired || planned >= opus.limit;
+      disabled = available < 1 || !!entry.prima || planned >= opus.limit;
     }
     buttons.push(button('prima', 'PM', prima, disabled, tooltip));
   }
@@ -843,8 +844,8 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = 
     }
     // A second coating only goes on as a Double Poison, so the two have to be a legal one.
     const other = targetKind(targetKey) === LOADOUT_KINDS.COAT ? plan.doses.find(d => d.target === targetKey) : null;
-    if (other && (parseOpusKey(other.uuid).prima || parseOpusKey(uuid).prima)) {
-      ui.notifications.warn(i.localize(`${K}.PRIMA_NO_DOUBLE`));
+    if (other && parseOpusKey(other.uuid).prima !== parseOpusKey(uuid).prima) {
+      ui.notifications.warn(i.localize(`${K}.PRIMA_BOTH`));
       return false;
     }
     const first = other && (before.find(f => f.uuid === other.uuid) ?? await fromUuid(baseUuidOf(other.uuid)));
@@ -911,8 +912,8 @@ export async function clickDoublePoison(actor, target, uuid, poisons) {
     ui.notifications.warn(game.i18n.localize(`${K}.SAME_POISON`));
     return null;
   }
-  if (parseOpusKey(pendingPair.uuid).prima || parseOpusKey(uuid).prima) {
-    ui.notifications.warn(game.i18n.localize(`${K}.PRIMA_NO_DOUBLE`));
+  if (parseOpusKey(pendingPair.uuid).prima !== parseOpusKey(uuid).prima) {
+    ui.notifications.warn(game.i18n.localize(`${K}.PRIMA_BOTH`));
     return null;
   }
   const first = poisons.find(f => f.uuid === pendingPair.uuid);

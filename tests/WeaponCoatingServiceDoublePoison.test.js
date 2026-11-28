@@ -97,6 +97,24 @@ describe('WeaponCoatingService Double Poison support', () => {
     ]));
   });
 
+  test('gets Prima Materia\'s stage 0 only when both poisons have it, with the merged stage 1 duration', () => {
+    const withPrima = (data, duration) => {
+      const result = poison({ ...data, stages: [stage(1, duration, 'Effects')] });
+      return { ...result, hasPrimaMateria: true, maxDuration: null, stageZero: { number: 0, effects: '', duration } };
+    };
+    const first = withPrima({}, { value: 1, unit: 'round', isDice: false });
+    const second = withPrima({}, { value: 1, unit: 'minute', isDice: false });
+
+    const both = WeaponCoatingService._buildDoublePoisonAffliction(first, second, 'fortitude');
+    const one = WeaponCoatingService._buildDoublePoisonAffliction(first, poison({ maxDuration: { value: 6, unit: 'round' } }), 'fortitude');
+
+    expect(both.hasPrimaMateria).toBe(true);
+    expect(both.maxDuration).toBeNull();
+    expect(both.stageZero).toMatchObject({ number: 0, effects: '', duration: { value: 1, unit: 'minute' } });
+    expect(one.hasPrimaMateria).toBeUndefined();
+    expect(one.stageZero).toBeUndefined();
+  });
+
   test('keeps virulent only when both poisons are virulent', () => {
     const first = poison({ isVirulent: true });
     const second = poison({ isVirulent: true });
