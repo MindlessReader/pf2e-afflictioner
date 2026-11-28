@@ -52,3 +52,26 @@ describe('mythic save penalty (Mythotoxin)', () => {
     delete game.pf2e;
   });
 });
+
+describe('Mythic Powerful Alchemy note on an item card', () => {
+  const card = dc => `<div class="addendum"><h4>Effect: Mythic Powerful Alchemy</h4><p>The item uses your class DC, calculated with mythic proficiency: DC ${dc}</p></div>`;
+
+  beforeEach(() => {
+    ui.notifications.info = jest.fn();
+  });
+
+  test('raises a lower DC to the one in the note', async () => {
+    const { applyAddendumModifications } = await import('../scripts/handlers/afflictionButtons.js');
+    const data = { name: 'Mage Bane', dc: 31 };
+    applyAddendumModifications(data, card(44));
+    expect(data.dc).toBe(44);
+  });
+
+  test('never lowers the item\'s own mythic DC (toggle off: the note shows the plain class DC)', async () => {
+    const { applyAddendumModifications } = await import('../scripts/handlers/afflictionButtons.js');
+    const data = { name: 'Mage Bane', dc: 49 };
+    applyAddendumModifications(data, card(44));
+    expect(data.dc).toBe(49);
+    expect(ui.notifications.info).not.toHaveBeenCalled();
+  });
+});

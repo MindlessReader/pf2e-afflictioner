@@ -15,7 +15,9 @@ export function applyAddendumModifications(afflictionData, messageContent) {
 
   if (addendums.hasPrimaMateria) MagnumOpusService.addPrimaMateria(afflictionData);
 
-  if (addendums.mythicDC) {
+  // The note's inline check shows the class DC, which only has the mythic +5 while the effect's
+  // toggle is on; the item's own mythic DC (MagnumOpusService) may already be higher.
+  if (addendums.mythicDC && !(afflictionData.dc >= addendums.mythicDC)) {
     const baseDC = afflictionData.dc;
     afflictionData.dc = addendums.mythicDC;
     ui.notifications.info(
