@@ -783,7 +783,10 @@
       "CONFIRM": "Sweet Quintessence covers the {short} missing: you drink philosopher's quintessence {uses} time(s), each a Fortitude save against your class DC {dc} for 8d8 spirit damage (basic save) and Doomed +1 on a failure. The saves are rolled for you and summed up in chat; apply the damage and Doomed yourself.",
       "NO_POINT": "Sweet Quintessence needs a Mythic Point to start with, and you have none.",
       "LINE": "{n}. Fortitude {save}, {result}: {damage} spirit damage (rolled {rolled})",
-      "TOTAL": "Total: {damage} spirit damage and Doomed +{doomed} (DC {dc}). Not applied."
+      "TOTAL": "Total: {damage} spirit damage and Doomed +{doomed} (DC {dc}).",
+      "DAMAGE_LINK": "{damage} spirit damage",
+      "APPLY_DOOMED": "Apply Doomed +{doomed}",
+      "NOT_OWNER": "Only the owner of the character who drank it can apply its Doomed."
     }
   }
 }

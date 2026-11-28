@@ -1043,7 +1043,10 @@ export class PoisonLoadoutService {
     };
   }
 
-  /** Sum up the uses of Sweet Quintessence for the player to apply: damage and Doomed are not applied. */
+  /**
+   * Sum up the uses of Sweet Quintessence: the total spirit damage as a PF2e damage link (its card
+   * has the apply buttons) and a button that raises Doomed by the total.
+   */
   static async _postSweetQuintessence(actor, drinks) {
     const i = game.i18n;
     const degrees = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
@@ -1057,8 +1060,12 @@ export class PoisonLoadoutService {
     const damage = drinks.reduce((sum, drink) => sum + drink.damage, 0);
     const doomed = drinks.reduce((sum, drink) => sum + drink.doomed, 0);
     const total = i.format('PF2E_AFFLICTIONER.SWEET.TOTAL', { damage, doomed, dc: MagnumOpusService.classDC(actor) ?? '?' });
+    const damageLink = damage > 0 ? `@Damage[${damage}[spirit]]{${i.format('PF2E_AFFLICTIONER.SWEET.DAMAGE_LINK', { damage })}}` : '';
+    const doomedButton = doomed > 0
+      ? `<button type="button" data-afl-sweet-doomed="${doomed}" data-actor-uuid="${actor?.uuid ?? ''}"><i class="fas fa-skull"></i> ${i.format('PF2E_AFFLICTIONER.SWEET.APPLY_DOOMED', { doomed })}</button>`
+      : '';
     await ChatMessage.create({
-      content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-droplet"></i> ${i.localize('PF2E_AFFLICTIONER.SWEET.TITLE')}</h3><p>${lines.join('<br>')}</p><p><strong>${total}</strong></p></div>`,
+      content: `<div class="pf2e-afflictioner-save-request"><h3><i class="fas fa-droplet"></i> ${i.localize('PF2E_AFFLICTIONER.SWEET.TITLE')}</h3><p>${lines.join('<br>')}</p><p><strong>${total}</strong></p>${damageLink ? `<p>${damageLink}</p>` : ''}${doomedButton}</div>`,
       speaker: ChatMessage.getSpeaker({ actor }),
       whisper: [...new Set([...game.users.filter(u => u.isGM).map(u => u.id), game.user.id])],
     });

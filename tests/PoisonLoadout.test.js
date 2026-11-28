@@ -1263,6 +1263,8 @@ describe('Magnum Opus at daily crafting', () => {
     const summary = ChatMessage.create.mock.calls.map(([data]) => data.content).find(content => content.includes('SWEET.TITLE'));
     expect(summary).toContain('PF2E_AFFLICTIONER.SWEET.LINE:1,30');
     expect(summary).toContain('PF2E_AFFLICTIONER.SWEET.TOTAL:55,1');
+    expect(summary).toContain('@Damage[55[spirit]]{PF2E_AFFLICTIONER.SWEET.DAMAGE_LINK:55}');
+    expect(summary).toContain(`data-afl-sweet-doomed="1" data-actor-uuid="${actor.uuid}"`);
     expect(ui.notifications.warn).not.toHaveBeenCalledWith(expect.stringContaining('NO_POINTS'));
   });
 
