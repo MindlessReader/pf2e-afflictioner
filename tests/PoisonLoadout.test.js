@@ -1006,9 +1006,12 @@ describe('Magnum Opus at daily crafting', () => {
     delete game.pf2e;
   });
 
-  test('mythic class DC swaps the proficiency for 10 + level', () => {
+  test('mythic class DC is the class DC + 5, not twice with the effect\'s toggle on', () => {
     const { actor } = opusActor();
-    expect(MagnumOpusService.mythicClassDC(actor)).toBe(44 - 26 + 30);
+    expect(MagnumOpusService.mythicClassDC(actor)).toBe(49);
+    actor.classDC.dc.value = 49;
+    actor.getRollOptions = () => ['mythic-dc'];
+    expect(MagnumOpusService.mythicClassDC(actor)).toBe(49);
   });
 
   test('M bakes the mythic DC into the whole batch for one Mythic Point', async () => {
@@ -1019,8 +1022,8 @@ describe('Magnum Opus at daily crafting', () => {
     await PoisonLoadoutService.bakeOpus(actor);
     await PoisonLoadoutService.bakeOpus(actor);
 
-    expect(stack.flags[MODULE_ID].opus).toEqual({ mythicDC: 48, formulaUuid: MAGE_BANE.uuid });
-    expect(stack.system.description.value).toBe('<p>Saving Throw @Check[fortitude|dc:48]; flat @Check[flat|dc:5]</p>');
+    expect(stack.flags[MODULE_ID].opus).toEqual({ mythicDC: 49, formulaUuid: MAGE_BANE.uuid });
+    expect(stack.system.description.value).toBe('<p>Saving Throw @Check[fortitude|dc:49]; flat @Check[flat|dc:5]</p>');
     expect(actor.system.resources.mythicPoints.value).toBe(2);
     expect(ChatMessage.create).toHaveBeenCalledTimes(1);
   });
@@ -1058,10 +1061,10 @@ describe('Magnum Opus at daily crafting', () => {
     const tagged = addItem(actor, { ...withCheck(MAGE_BANE), system: { ...withCheck(MAGE_BANE).system, traits: { value: ['alchemical', 'infused', 'injury', 'poison'], otherTags: ['alchem-mythic-item', 'apr-item'] } } }, 2);
     tagged.parent = actor;
 
-    expect(MagnumOpusService.applyToAffliction(tagged, { dc: 31, stages: [] })).toMatchObject({ dc: 48, hasPrimaMateria: true });
+    expect(MagnumOpusService.applyToAffliction(tagged, { dc: 31, stages: [] })).toMatchObject({ dc: 49, hasPrimaMateria: true });
     const copy = PoisonLoadoutService._itemSource(tagged, 1);
-    expect(copy.flags[MODULE_ID].opus).toEqual({ mythicDC: 48, primaMateria: true });
-    expect(copy.system.description.value).toContain('dc:48');
+    expect(copy.flags[MODULE_ID].opus).toEqual({ mythicDC: 49, primaMateria: true });
+    expect(copy.system.description.value).toContain('dc:49');
   });
 
   test('Powerful Alchemy raises an infused alchemical poison to the class DC at exposure', () => {

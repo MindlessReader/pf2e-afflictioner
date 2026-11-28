@@ -3,7 +3,7 @@ import { FeatsService } from './FeatsService.js';
 
 // Magnum Opus homebrew (alchemist destiny) on infused alchemical items:
 //   Mythic Powerful Alchemy - spend a Mythic Point when creating an infused item to use your
-//     class DC calculated with mythic proficiency for it
+//     class DC calculated with mythic proficiency (class DC + 5) for it
 //   Apply Prima Materia - spend a Mythic Point on an item just made with advanced alchemy; a
 //     poison gains a stage 0 with stage 1's duration and no effects, and no maximum duration.
 //     One item at a time, two with albedo, three with rubedo.
@@ -14,6 +14,7 @@ export const OPUS_FLAG = 'opus';
 export const MYTHIC_DC_TAG = 'alchem-mythic-item';
 export const PRIMA_MATERIA_TAG = 'apr-item';
 const MAGNUM_OPUS_SLUG = 'magnum-opus-dedication';
+const MYTHIC_DC_BONUS = 5;
 
 function otherTags(item) {
   const tags = item?.system?.traits?.otherTags ?? [];
@@ -34,16 +35,16 @@ export class MagnumOpusService {
     return Number.isFinite(value) ? value : null;
   }
 
-  /** Class DC with the proficiency part replaced by mythic proficiency (10 + level). */
+  /**
+   * Class DC at mythic proficiency, which in this homebrew is the class DC + 5 (the same flat
+   * bonus Effect: Mythic Powerful Alchemy adds while toggled).
+   */
   static mythicClassDC(actor) {
-    const statistic = actor?.classDC;
-    const dc = Number(statistic?.dc?.value);
-    if (!Number.isFinite(dc)) return null;
-    const proficiency = statistic.modifiers?.find?.(m => m.slug === 'proficiency')?.modifier;
-    if (!Number.isFinite(proficiency)) return null;
-    const pwol = !!game.pf2e?.settings?.variants?.pwol?.enabled;
-    const mythic = 10 + (pwol ? 0 : Number(actor.level ?? 0));
-    return dc - proficiency + Math.max(mythic, proficiency);
+    const dc = this.classDC(actor);
+    if (dc === null) return null;
+    // The effect's own toggle already has the +5 in the class DC.
+    const toggled = (actor?.getRollOptions?.() ?? []).includes('mythic-dc');
+    return toggled ? dc : dc + MYTHIC_DC_BONUS;
   }
 
   static primaMateriaLimit(actor) {
