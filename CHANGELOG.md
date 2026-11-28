@@ -17,12 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Mythic save penalty**: Poisons whose text says "Mythic creatures take a –N circumstance penalty to saves against …" (Mythotoxin) give a creature with the mythic trait that penalty on every save against them, initial and stage saves, also as part of a Double Poison.
 
-- **Powerful Alchemy**: An infused alchemical poison from a creature with Powerful Alchemy uses its class DC when that is higher, however it is delivered. Duct Tape only rewrites items it crafted itself, so Advanced Alchemy's daily items kept their printed DCs.
+- **Powerful Alchemy**: Perform Daily Crafting raises the save DCs written on the day's infused alchemical items to the alchemist's class DC where they are lower, so item cards and previews show the DC that is used; Duct Tape only rewrites items it crafted itself, so Advanced Alchemy's daily items kept their printed DCs. Any infused alchemical poison from a creature with Powerful Alchemy also uses its class DC at exposure when that is higher, however it was made or delivered.
 - **Magnum Opus at daily crafting** (homebrew): Advanced Alchemy rows get M and PM toggles. M (Mythic Powerful Alchemy) crafts that batch with the class DC at mythic proficiency (class DC + 5, as Effect: Mythic Powerful Alchemy); PM (Apply Prima Materia) puts one dose, split off and named for it, at stage 0 with no maximum duration, up to one item, two with albedo, three with rubedo. Both are baked into the items at Perform Daily Crafting (or Apply now) for a Mythic Point each, with a chat summary.
 - **Magnum Opus on Strikes**: Items tagged by the Effect: Mythic Powerful Alchemy and Effect: Apply Prima Materia homebrew effects (Quick Alchemy items) get their mythic DC and stage 0 wherever the poison is read, including weapon coatings, injections and the loadout; a dose split off such an item keeps them. Previously only an item card's Apply Affliction button saw them.
 
 ### Fixed
 
+- **Slow daily crafting**: The work after Perform Daily Crafting (Powerful Alchemy, Magnum Opus, sorting the loadout) collects its item changes and writes them in at most three batched calls without a render each, then renders the sheet once; before, every item change was its own write, each making PF2e prepare the actor and re-render the sheet on every client.
 - **Green Needle coatings**: Weapons that take poisons "as if it were a weapon that dealt piercing damage" (Green Needle, or any weapon with `flags.pf2e-afflictioner.acceptsInjuryPoison`) are offered by Coat Weapon, and a hit no longer throws the coating away as the wrong damage type.
 - **Load Injection without a token**: Coat Weapon and Load Injection list the speaker's weapons from the actor when it has no token on the current scene, instead of finding no weapons.
 

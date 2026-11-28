@@ -2,6 +2,7 @@ import { MODULE_ID, DEGREE_OF_SUCCESS } from '../constants.js';
 import { AfflictionParser } from './AfflictionParser.js';
 import { WeaponCoatingService } from './WeaponCoatingService.js';
 import { MagnumOpusService, OPUS_FLAG } from './MagnumOpusService.js';
+import { FeatsService } from './FeatsService.js';
 
 // Poison Loadout: daily-prepared injury poisons are planned onto weapons from the Crafting tab.
 // Each target is a 0-Bulk container on the actor; its contents are the doses on that weapon.
@@ -247,7 +248,145 @@ export function derivePlan(plan, formulas) {
   return { pools, doubles, slots, uses, leftover: remaining };
 }
 
+function setPath(target, path, value) {
+  const keys = path.split('.');
+  let node = target;
+  for (const key of keys.slice(0, -1)) {
+    if (!node[key] || typeof node[key] !== 'object') node[key] = {};
+    node = node[key];
+  }
+  node[keys[keys.length - 1]] = value;
+}
+
+function newItemId() {
+  const random = globalThis.foundry?.utils?.randomID;
+  if (typeof random === 'function') return random(16);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  return Array.from({ length: 16 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+}
+
+/**
+ * An in-memory stand-in for an owned item while a batch runs: reads see the pending changes,
+ * and update/delete only record them.
+ */
+class LedgerItem {
+  constructor(ledger, doc, source) {
+    this.ledger = ledger;
+    this.doc = doc;
+    this.source = source ?? doc.toObject();
+    // Other tags added by rule elements (Magnum Opus effects) live only in prepared data.
+    this.preparedOtherTags = doc ? Array.from(doc.system?.traits?.otherTags ?? []) : null;
+    this.changes = {};
+    this.deleted = false;
+    this.parent = ledger.actor;
+  }
+
+  get id() { return this.doc?.id ?? this.source._id; }
+  get uuid() { return this.doc?.uuid ?? null; }
+  get type() { return this.source.type; }
+  get name() { return this.source.name; }
+  get img() { return this.source.img; }
+  get system() { return this.source.system; }
+  get flags() { return this.source.flags ?? (this.source.flags = {}); }
+  get sourceId() { return this.doc?.sourceId ?? sourceIdOf(this.source); }
+  get level() { return Number(this.source.system?.level?.value ?? 0); }
+
+  toObject() {
+    return clone(this.source);
+  }
+
+  async update(changes) {
+    for (const [path, value] of Object.entries(changes)) {
+      setPath(this.source, path, clone(value));
+      this.changes[path] = value;
+    }
+    return this;
+  }
+
+  async delete() {
+    this.deleted = true;
+  }
+}
+
+/**
+ * Collects a batch of item changes and writes them in at most three calls, without a render
+ * each: every single item write makes PF2e prepare the actor again and re-render its sheet.
+ */
+class ItemLedger {
+  constructor(actor) {
+    this.actor = actor;
+    this.records = Array.from(actor.items ?? []).map(doc => new LedgerItem(this, doc, null));
+    this.actorChanges = {};
+  }
+
+  get items() {
+    return this.records.filter(record => !record.deleted);
+  }
+
+  create(data) {
+    const source = clone(data);
+    source._id = newItemId();
+    const record = new LedgerItem(this, null, source);
+    this.records.push(record);
+    return record;
+  }
+
+  async flush() {
+    const deletes = this.records.filter(r => r.doc && r.deleted).map(r => r.doc.id);
+    const updates = this.records
+      .filter(r => r.doc && !r.deleted && Object.keys(r.changes).length)
+      .map(r => ({ _id: r.doc.id, ...r.changes }));
+    const creates = this.records.filter(r => !r.doc && !r.deleted).map(r => r.toObject());
+    const options = { render: false };
+    if (deletes.length) await this.actor.deleteEmbeddedDocuments('Item', deletes, options);
+    if (updates.length) await this.actor.updateEmbeddedDocuments('Item', updates, options);
+    if (creates.length) await this.actor.createEmbeddedDocuments('Item', creates, { ...options, keepId: true });
+    if (Object.keys(this.actorChanges).length) await this.actor.update(this.actorChanges, options);
+    const wrote = deletes.length + updates.length + creates.length + Object.keys(this.actorChanges).length;
+    if (wrote && this.actor.sheet?.rendered) this.actor.sheet.render(false);
+    return { deletes: deletes.length, updates: updates.length, creates: creates.length };
+  }
+}
+
 export class PoisonLoadoutService {
+  // ---------- batching ----------
+
+  static _ledgers = new Map();
+
+  /** The actor's items, as the running batch sees them. */
+  static _items(actor) {
+    const ledger = this._ledgers.get(actor);
+    return ledger ? ledger.items : Array.from(actor?.items ?? []);
+  }
+
+  static async _create(actor, data) {
+    const ledger = this._ledgers.get(actor);
+    if (ledger) return ledger.create(data);
+    const [created] = await actor.createEmbeddedDocuments('Item', [data]);
+    return created;
+  }
+
+  static async _updateActor(actor, changes) {
+    const ledger = this._ledgers.get(actor);
+    if (ledger) Object.assign(ledger.actorChanges, changes);
+    else await actor.update(changes);
+  }
+
+  /** Run `fn` with the actor's item changes collected and written together at the end. */
+  static async batch(actor, fn) {
+    if (this._ledgers.has(actor)) return fn();
+    const ledger = new ItemLedger(actor);
+    this._ledgers.set(actor, ledger);
+    let result;
+    try {
+      result = await fn();
+    } finally {
+      this._ledgers.delete(actor);
+    }
+    await ledger.flush();
+    return result;
+  }
+
   // ---------- plan ----------
 
   static getPlan(actor) {
@@ -357,7 +496,7 @@ export class PoisonLoadoutService {
   // ---------- containers ----------
 
   static getContainers(actor) {
-    return (actor?.items ?? []).filter(item => item.type === 'backpack' && item.flags?.[MODULE_ID]?.[CONTAINER_FLAG]);
+    return this._items(actor).filter(item => item.type === 'backpack' && item.flags?.[MODULE_ID]?.[CONTAINER_FLAG]);
   }
 
   static getContainer(actor, key) {
@@ -366,13 +505,13 @@ export class PoisonLoadoutService {
 
   static getContainerContents(actor, container) {
     if (!container) return [];
-    return (actor?.items ?? []).filter(item => item.system?.containerId === container.id);
+    return this._items(actor).filter(item => item.system?.containerId === container.id);
   }
 
   static async ensureContainer(actor, target) {
     const existing = this.getContainer(actor, target.key);
     if (existing) return existing;
-    const [created] = await actor.createEmbeddedDocuments('Item', [{
+    return this._create(actor, {
       type: 'backpack',
       name: game.i18n.format('PF2E_AFFLICTIONER.LOADOUT.CONTAINER_NAME', { target: target.label }),
       img: CONTAINER_IMG,
@@ -395,8 +534,7 @@ export class PoisonLoadoutService {
           },
         },
       },
-    }]);
-    return created;
+    });
   }
 
   /** The loadout container of a kind that holds poisons for this weapon. */
@@ -449,7 +587,7 @@ export class PoisonLoadoutService {
   /** Put `quantity` doses described by `source` into a container, stacking onto a matching dose. */
   static async addDoses(actor, source, quantity, containerId) {
     if (!(quantity > 0)) return;
-    const stack = (actor.items ?? []).find(item =>
+    const stack = this._items(actor).find(item =>
       item.system?.containerId === (containerId ?? null) &&
       this._sameDose(item, source)
     );
@@ -465,7 +603,7 @@ export class PoisonLoadoutService {
       containerId: containerId ?? null,
       equipped: { ...(data.system?.equipped ?? {}), carryType: containerId ? 'stowed' : 'worn', handsHeld: 0, inSlot: false },
     };
-    await actor.createEmbeddedDocuments('Item', [data]);
+    await this._create(actor, data);
   }
 
   /** Take doses off an item stack, deleting it when empty. */
@@ -478,7 +616,7 @@ export class PoisonLoadoutService {
   static async moveDoses(actor, item, quantity, containerId) {
     if (!(quantity > 0)) return;
     if (quantity >= quantityOf(item)) {
-      const stack = (actor.items ?? []).find(other =>
+      const stack = this._items(actor).find(other =>
         other !== item && other.system?.containerId === (containerId ?? null) && this._sameDose(other, item)
       );
       if (stack) {
@@ -564,6 +702,48 @@ export class PoisonLoadoutService {
     for (const component of double.components ?? []) await this.addDoses(actor, component, count, containerId);
   }
 
+  // ---------- daily crafting ----------
+
+  /** Whether daily crafting has anything to do for this actor beyond PF2e's own work. */
+  static needsDailyWork(actor) {
+    return this.hasPlan(actor) || this.hasOpus(actor) || FeatsService.hasFeat(actor, 'powerful-alchemy');
+  }
+
+  /**
+   * Everything after Perform Daily Crafting, written to the actor in one batch: Powerful
+   * Alchemy and Magnum Opus baked into the new items, then the loadout sorted.
+   */
+  static async prepareDaily(actor) {
+    return this.batch(actor, async () => {
+      await this.bakePowerfulAlchemy(actor);
+      await this.bakeOpus(actor);
+      if (this.hasPlan(actor)) await this.reconcile(actor);
+    });
+  }
+
+  /**
+   * Powerful Alchemy: today's infused alchemical items show and use the class DC where their
+   * printed save DC is lower. Free, and the exposure check (FeatModifierService) still covers
+   * items made some other way.
+   */
+  static async bakePowerfulAlchemy(actor) {
+    if (!FeatsService.hasFeat(actor, 'powerful-alchemy')) return 0;
+    const classDC = MagnumOpusService.classDC(actor);
+    if (classDC === null) return 0;
+    let changed = 0;
+    for (const item of this._items(actor)) {
+      const traits = traitsOf(item);
+      if (!isTemporary(item) || this.isDoublePoisonItem(item)) continue;
+      if (!traits.includes('infused') || !traits.includes('alchemical') || !MagnumOpusService.hasSave(item)) continue;
+      const description = item.system?.description?.value ?? '';
+      const raised = MagnumOpusService.rewriteDescriptionDC(description, classDC);
+      if (raised === description) continue;
+      await item.update({ 'system.description.value': raised });
+      changed += 1;
+    }
+    return changed;
+  }
+
   // ---------- Magnum Opus at daily crafting ----------
 
   static hasOpus(actor) {
@@ -587,12 +767,12 @@ export class PoisonLoadoutService {
     const spend = async () => {
       if (points < 1) return false;
       points -= 1;
-      await actor.update({ 'system.resources.mythicPoints.value': points });
+      await this._updateActor(actor, { 'system.resources.mythicPoints.value': points });
       return true;
     };
     const itemsOf = uuid => {
       const formula = formulas.get(uuid) ?? poisons.find(f => f.uuid === uuid);
-      return (actor.items ?? []).filter(item => isTemporary(item) && !this.isDoublePoisonItem(item) &&
+      return this._items(actor).filter(item => isTemporary(item) && !this.isDoublePoisonItem(item) &&
         item.type !== 'backpack' && itemMatchesFormula(item, formula) && quantityOf(item) > 0);
     };
     const mark = async (item, changes) => {
@@ -616,7 +796,7 @@ export class PoisonLoadoutService {
     }
 
     const limit = MagnumOpusService.primaMateriaLimit(actor);
-    let active = (actor.items ?? []).filter(item => isTemporary(item) && MagnumOpusService.itemOpus(item).primaMateria).length;
+    let active = this._items(actor).filter(item => isTemporary(item) && MagnumOpusService.itemOpus(item).primaMateria).length;
     for (const entry of plan.opus.filter(o => o.primaMateria)) {
       const items = itemsOf(entry.uuid);
       if (!items.length || items.some(item => opusOf(item).primaMateria)) continue;
@@ -634,7 +814,7 @@ export class PoisonLoadoutService {
       source.name = name;
       source.flags = { ...(source.flags ?? {}), [MODULE_ID]: { ...(source.flags?.[MODULE_ID] ?? {}), [OPUS_FLAG]: { ...opusOf(item), primaMateria: true, formulaUuid: entry.uuid } } };
       await this.removeDoses(item, 1);
-      await actor.createEmbeddedDocuments('Item', [source]);
+      await this._create(actor, source);
       active += 1;
       done.push(i.format('PF2E_AFFLICTIONER.OPUS.BAKED_PRIMA', { name: item.name }));
     }
@@ -711,7 +891,7 @@ export class PoisonLoadoutService {
     }
 
     // 2. Fill shortfalls from loose poisons. Single-weapon slots first, then doubles, then pools.
-    const loose = uuid => (actor.items ?? []).filter(item =>
+    const loose = uuid => this._items(actor).filter(item =>
       isInjuryPoisonItem(item) && isTemporary(item) && !this.isDoublePoisonItem(item) &&
       !containerIds.has(item.system?.containerId) &&
       itemMatchesFormula(item, poisons.find(f => f.uuid === uuid)) && quantityOf(item) > 0

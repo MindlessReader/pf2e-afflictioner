@@ -17,7 +17,7 @@ const MAGNUM_OPUS_SLUG = 'magnum-opus-dedication';
 const MYTHIC_DC_BONUS = 5;
 
 function otherTags(item) {
-  const tags = item?.system?.traits?.otherTags ?? [];
+  const tags = item?.preparedOtherTags ?? item?.system?.traits?.otherTags ?? [];
   return Array.isArray(tags) ? tags : Array.from(tags);
 }
 
@@ -102,11 +102,11 @@ export class MagnumOpusService {
     return data;
   }
 
-  /** The item's saving throw checks (not flat checks) rewritten to a new DC. */
+  /** The item's saving throw checks (not flat checks) raised to at least `dc`; never lowered. */
   static rewriteDescriptionDC(description, dc) {
     return String(description ?? '')
-      .replace(/@Check\[(?!flat)([^\]]*?)\bdc:\d+([^\]]*)\]/g, (_m, before, after) => `@Check[${before}dc:${dc}${after}]`)
-      .replace(/\bDC is \d+/g, `DC is ${dc}`);
+      .replace(/@Check\[(?!flat)([^\]]*?)\bdc:(\d+)([^\]]*)\]/g, (_m, before, value, after) => `@Check[${before}dc:${Math.max(Number(value), dc)}${after}]`)
+      .replace(/\bDC is (\d+)/g, (_m, value) => `DC is ${Math.max(Number(value), dc)}`);
   }
 
   static hasSave(item) {

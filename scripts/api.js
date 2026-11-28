@@ -89,7 +89,7 @@ export class Pf2eAfflictionerApi {
   /** Re-sort today's poisons into the loadout containers by the actor's plan. */
   static async applyPoisonLoadout(actor) {
     const { PoisonLoadoutService } = await import('./services/PoisonLoadoutService.js');
-    return PoisonLoadoutService.reconcile(actor);
+    return PoisonLoadoutService.prepareDaily(actor);
   }
 }
 

@@ -61,10 +61,9 @@ export function wrapDailyCrafting() {
   proto.performDailyCrafting = async function (...args) {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
     const result = await perform.apply(this, args);
-    if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && (PoisonLoadoutService.hasPlan(this.actor) || PoisonLoadoutService.hasOpus(this.actor))) {
+    if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.needsDailyWork(this.actor)) {
       try {
-        await PoisonLoadoutService.bakeOpus(this.actor);
-        await PoisonLoadoutService.reconcile(this.actor);
+        await PoisonLoadoutService.prepareDaily(this.actor);
       } catch (error) {
         console.error('PF2e Afflictioner | Poison loadout failed after daily crafting:', error);
       }
@@ -805,8 +804,7 @@ function bindEntryControls(actor, controls) {
   controls.querySelector('[data-afl="apply"]')?.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
-    await PoisonLoadoutService.bakeOpus(actor);
-    await PoisonLoadoutService.reconcile(actor);
+    await PoisonLoadoutService.prepareDaily(actor);
     ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });
 }

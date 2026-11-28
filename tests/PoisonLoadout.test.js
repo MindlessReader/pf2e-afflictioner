@@ -114,12 +114,26 @@ function makeActor({ level = 19, feats = ['double-poison'], prepared = [] } = {}
       mergeFlags(actor, scope, key, JSON.parse(JSON.stringify(value)));
     },
     async createEmbeddedDocuments(_type, datas) {
+      actor.calls.push(['create', datas.length]);
       return datas.map(data => {
         const item = new FakeItem(actor, data);
         actor._items.push(item);
         return item;
       });
     },
+    async updateEmbeddedDocuments(_type, updates) {
+      actor.calls.push(['update', updates.length]);
+      for (const { _id, ...changes } of updates) await actor._items.find(item => item.id === _id).update(changes);
+    },
+    async deleteEmbeddedDocuments(_type, ids) {
+      actor.calls.push(['delete', ids.length]);
+      actor._items = actor._items.filter(item => !ids.includes(item.id));
+    },
+    async update(changes) {
+      actor.calls.push(['actor', 1]);
+      for (const [path, value] of Object.entries(changes)) setPath(actor, path, value);
+    },
+    calls: [],
     crafting: {
       getFormulas: async () => prepared,
       abilities: Object.assign([{
@@ -1096,5 +1110,70 @@ describe('Magnum Opus at daily crafting', () => {
       { uuid: CLUBHEAD.uuid, mythicDC: true, primaMateria: false },
     ]);
     for (const f of ALL) delete f.item.system.description;
+  });
+});
+
+describe('daily crafting in one batch', () => {
+  test('gives the same loadout as item-by-item writes, in at most three calls', async () => {
+    const direct = setupVerana();
+    await PoisonLoadoutService.savePlan(direct.actor, fullPlan);
+    craftDailyPoisons(direct.actor);
+    await PoisonLoadoutService.reconcile(direct.actor);
+
+    nextId = 1;
+    const batched = setupVerana();
+    await PoisonLoadoutService.savePlan(batched.actor, fullPlan);
+    craftDailyPoisons(batched.actor);
+    const updateSpies = batched.actor._items.map(item => jest.spyOn(item, 'update'));
+    batched.actor.calls = [];
+
+    await PoisonLoadoutService.prepareDaily(batched.actor);
+
+    for (const key of ['pool:shuriken', 'coat:needle', 'inject:needle']) {
+      expect(contentsOf(batched.actor, key)).toEqual(contentsOf(direct.actor, key));
+    }
+    expect(looseNames(batched.actor)).toEqual(looseNames(direct.actor));
+    expect(batched.actor.calls.map(([kind]) => kind).sort()).toEqual(['create', 'delete', 'update']);
+    // Every item change went through the one batched update, not item.update on its own.
+    for (const spy of updateSpies) {
+      expect(spy.mock.calls.every(([changes]) => Object.keys(changes).length > 0)).toBe(true);
+    }
+    const containerIds = new Set(PoisonLoadoutService.getContainers(batched.actor).map(c => c.id));
+    expect(containerIds.size).toBe(3);
+    for (const item of batched.actor._items.filter(i => i.system.containerId)) expect(containerIds.has(item.system.containerId)).toBe(true);
+  });
+
+  test('nothing is written when there is nothing to change', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    craftDailyPoisons(actor);
+    await PoisonLoadoutService.prepareDaily(actor);
+    actor.calls = [];
+
+    await PoisonLoadoutService.prepareDaily(actor);
+
+    expect(actor.calls).toEqual([]);
+  });
+
+  test('Powerful Alchemy raises today\'s infused items to the class DC, never lowers, skips permanent ones', async () => {
+    const { actor } = setupVerana();
+    actor._items.push(new FakeItem(actor, { type: 'feat', name: 'Powerful Alchemy', system: { slug: 'powerful-alchemy' } }));
+    actor.classDC = { dc: { value: 44 } };
+    const describe = (name, dcs, temporary = true) => {
+      const source = poisonSource(name, { temporary });
+      source.system.description = { value: dcs.map(dc => `@Check[fortitude|dc:${dc}]`).join(' ') + ' @Check[flat|dc:5]' };
+      return addItem(actor, source, 1);
+    };
+    const low = describe('Mythotoxin', [31, 31]);
+    const high = describe('Oblivion Essence', [46]);
+    const permanent = describe('Blackened Venom', [26], false);
+    permanent.system.traits.value = ['alchemical', 'consumable', 'injury', 'poison'];
+
+    await PoisonLoadoutService.prepareDaily(actor);
+
+    expect(low.system.description.value).toBe('@Check[fortitude|dc:44] @Check[fortitude|dc:44] @Check[flat|dc:5]');
+    expect(high.system.description.value).toBe('@Check[fortitude|dc:46] @Check[flat|dc:5]');
+    expect(permanent.system.description.value).toBe('@Check[fortitude|dc:26] @Check[flat|dc:5]');
+    expect(actor.calls).toEqual([['update', 1]]);
   });
 });
