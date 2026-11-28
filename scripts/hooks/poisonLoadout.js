@@ -344,21 +344,8 @@ export async function renderAlchemySections(actor, root) {
 
   const targetKeys = new Set(targets.map(t => t.key));
   const doses = plan.doses.filter(d => targetKeys.has(d.target) && poisonUuids.has(d.uuid));
-  // The whole batch, mythic doses included: splitting some off never empties a stack.
-  const batchOf = uuid => {
-    const formula = poisons.find(f => f.uuid === uuid);
-    return (formula?.quantity ?? 0) + (formula?.mythicSplit ?? 0);
-  };
-  // A stack in no shuriken section whose every dose is in coating/injection sections moves
-  // there whole; a stack in a shuriken section stays there, even with no dose left.
-  const movedTo = uuid => {
-    if (plan.assignments.some(a => a.uuid === uuid && targetKeys.has(a.target))) return null;
-    const own = doses.filter(d => d.uuid === uuid);
-    return own.length && batchOf(uuid) <= own.length ? own[0].target : null;
-  };
+  // A stack stays in the section it was put in, even with every dose used elsewhere.
   const sectionOf = uuid => {
-    const moved = movedTo(uuid);
-    if (moved) return moved;
     const assignment = plan.assignments.find(a => a.uuid === uuid);
     return assignment && targetKeys.has(assignment.target) ? assignment.target : NOT_APPLIED;
   };
@@ -398,7 +385,7 @@ export async function renderAlchemySections(actor, root) {
       let uuids;
       if (kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT) {
         uuids = doses.filter(d => d.target === key).map(d => d.uuid);
-        elements = uuids.map(uuid => (movedTo(uuid) === key && rowFor(uuid)) || doseRow(key, poisons.find(f => f.uuid === uuid)));
+        elements = uuids.map(uuid => doseRow(key, poisons.find(f => f.uuid === uuid)));
       } else {
         elements = rows.filter(row => sectionOf(row.dataset.itemUuid) === key);
         // A mythic stack goes right after its batch's row when both are in this section.
@@ -540,18 +527,6 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
     dc.innerHTML = `<span class="afl-bracket afl-bracket-${uuids[0] === uuid ? 'top' : 'bottom'}"></span>`;
   }
 
-  // A whole stack shown in a coating or injection section still returns there with ✕.
-  if (row.dataset.itemUuid && (kind === LOADOUT_KINDS.COAT || kind === LOADOUT_KINDS.INJECT)) {
-    const controls = row.querySelector(':scope > .item-controls');
-    if (controls && !controls.querySelector('[data-afl="remove-dose"]')) {
-      const remove = document.createElement('a');
-      remove.dataset.afl = 'remove-dose';
-      remove.dataset.tooltip = i.localize(`${K}.REMOVE_DOSE`);
-      remove.innerHTML = '<i class="fa-solid fa-xmark"></i>';
-      controls.prepend(remove);
-    }
-  }
-
   // 2× button: pick this poison, then another, to make a Double Poison of one dose of each
   if (kind !== LOADOUT_KINDS.POOL || !canDouble || !formula || !rowUuid(row)) return;
   const controls = row.querySelector(':scope > .item-controls');
@@ -566,6 +541,9 @@ function decorateRow(actor, row, { key, kind, uuids, plan, poisons, derived, can
   if (picking && pendingPair.uuid === uuid) {
     state = 'pending';
     tooltip = i.localize(`${K}.X2_CANCEL`);
+  } else if (picking && baseUuidOf(pendingPair.uuid) === baseUuidOf(uuid)) {
+    state = 'disabled';
+    tooltip = i.localize(`${K}.SAME_POISON`);
   } else if (problem) {
     state = 'disabled';
     tooltip = PoisonLoadoutService.describeProblem(problem);
@@ -746,6 +724,11 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = 
 
   if (isSingleDoseTarget(targetKey)) {
     if (plan.doses.some(d => d.target === targetKey && d.uuid === uuid)) return false;
+    // A poison and its mythic stack are the same poison, which cannot be doubled with itself.
+    if (plan.doses.some(d => d.target === targetKey && baseUuidOf(d.uuid) === baseUuidOf(uuid))) {
+      ui.notifications.warn(i.localize(`${K}.SAME_POISON`));
+      return false;
+    }
     const limit = SECTION_LIMITS[targetKind(targetKey)];
     if (plan.doses.filter(d => d.target === targetKey).length >= limit) {
       ui.notifications.warn(i.format(`${K}.SECTION_FULL`, { count: limit }));
@@ -796,6 +779,10 @@ export async function clickDoublePoison(actor, target, uuid, poisons) {
     pendingPair = null;
     rerender(actor);
     return 'cancelled';
+  }
+  if (baseUuidOf(pendingPair.uuid) === baseUuidOf(uuid)) {
+    ui.notifications.warn(game.i18n.localize(`${K}.SAME_POISON`));
+    return null;
   }
   const first = poisons.find(f => f.uuid === pendingPair.uuid);
   const second = poisons.find(f => f.uuid === uuid);

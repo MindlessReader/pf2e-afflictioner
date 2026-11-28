@@ -684,10 +684,12 @@ describe('character sheet', () => {
 
     await renderAlchemySections(actor, root);
 
-    // Cerulean and Oblivion have 1 dose each, so their whole stacks sit in the coating section;
-    // Sloughing Toxin's stack of 2 stays put with 1 left and lends 1 dose to the injection.
+    // Stacks stay where they were put: Cerulean and Oblivion lend their one dose each to the
+    // coating, Sloughing Toxin one of its 2 to the injection.
     expect(listLayout(root)).toEqual([
       '# none',
+      'Cerulean Scourge @ none',
+      'Oblivion Essence @ none',
       'Sloughing Toxin @ none',
       '# coat:needle',
       'Cerulean Scourge @ coat:needle',
@@ -732,10 +734,12 @@ describe('character sheet', () => {
     expect(double.querySelector('.cost').textContent.trim()).toBe('PF2E.SavesFortitudeShort');
     expect(row(MAGE_BANE).querySelector('.afl-x2').className).toBe('afl-x2 afl-x2-idle');
     expect(row(CLUBHEAD).querySelector('.afl-x2').className).toBe('afl-x2 afl-x2-disabled');
-    expect(row(CERULEAN).querySelector('.dc .afl-bracket-top')).not.toBeNull();
-    expect(row(OBLIVION).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
-    expect(row(CERULEAN).querySelector('[data-afl="remove-dose"]')).not.toBeNull();
-    expect(row(CERULEAN).querySelector('.afl-x2')).toBeNull();
+    const dose = f => root.querySelector(`li.afl-dose-row[data-afl-dose-uuid="${f.uuid}"]`);
+    expect(row(CERULEAN).querySelector('input[data-craft-quantity]').value).toBe('0');
+    expect(dose(CERULEAN).querySelector('.dc .afl-bracket-top')).not.toBeNull();
+    expect(dose(OBLIVION).querySelector('.dc .afl-bracket-bottom')).not.toBeNull();
+    expect(dose(CERULEAN).querySelector('[data-afl="remove-dose"]')).not.toBeNull();
+    expect(dose(CERULEAN).querySelector('.afl-x2')).toBeNull();
     expect(root.querySelector('.afl-header[data-afl-target="coat:needle"]').textContent).toContain('DOUBLE_POISON');
   });
 
@@ -1178,6 +1182,42 @@ describe('Magnum Opus at daily crafting', () => {
     expect(mythicRow.previousElementSibling.dataset.itemUuid).toBe(CLUBHEAD.uuid);
     for (const f of ALL) delete f.item.system.description;
   });
+  test('a poison cannot be doubled with its own mythic stack, on the needle or with 2×', async () => {
+    const { actor } = opusActor();
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [{ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' }, { uuid: `${MAGE_BANE.uuid}#mythic`, target: 'pool:shuriken' }],
+      opus: [{ uuid: MAGE_BANE.uuid, mythic: 2 }],
+    });
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', MAGE_BANE.uuid)).toBe(true);
+    expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', `${MAGE_BANE.uuid}#mythic`)).toBe(false);
+    expect(ui.notifications.warn).toHaveBeenCalledWith('PF2E_AFFLICTIONER.LOADOUT.SAME_POISON');
+    expect(await clickDoublePoison(actor, 'pool:shuriken', MAGE_BANE.uuid, poisons)).toBe('picked');
+    expect(await clickDoublePoison(actor, 'pool:shuriken', `${MAGE_BANE.uuid}#mythic`, poisons)).toBeNull();
+    expect(PoisonLoadoutService.getPlan(actor).pairs).toEqual([]);
+    await clickDoublePoison(actor, 'pool:shuriken', MAGE_BANE.uuid, poisons);
+  });
+
+  test('an unapplied stack made partly mythic stays unapplied when its last regular dose is on the needle', async () => {
+    const { actor } = opusActor();
+    for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };
+    await PoisonLoadoutService.savePlan(actor, { doses: [{ target: 'coat:needle', uuid: CLUBHEAD.uuid }] });
+    await toggleMythic(actor, CLUBHEAD.uuid, 2);
+    const root = document.createElement('form');
+    root.innerHTML = `<div class="tab crafting" data-tab="crafting"><ol class="crafting-entry-list">
+      <li class="crafting-entry item-container item" data-container-type="craftingEntry" data-ability="advanced-alchemy">
+        <ol class="directory-list item-list formula-list">${ALL.map(f => `<li class="item formula-item" data-item-uuid="${f.uuid}"><div class="item-name"><h4>${f.item.name}</h4></div><div class="dc"></div><div class="cost"></div><div class="item-controls"></div></li>`).join('')}</ol>
+      </li></ol></div>`;
+
+    await renderAlchemySections(actor, root);
+
+    expect(root.querySelector(`li[data-item-uuid="${CLUBHEAD.uuid}"]`).dataset.aflTarget).toBe('none');
+    expect(root.querySelector(`li[data-afl-variant-uuid="${CLUBHEAD.uuid}#mythic"]`).dataset.aflTarget).toBe('none');
+    for (const f of ALL) delete f.item.system.description;
+  });
+
   test('a shuriken stack stays in its section when its last regular dose is on the needle', async () => {
     const { actor } = opusActor();
     for (const f of ALL) f.item.system.description = { value: '<p>@Check[fortitude|dc:31]</p>' };

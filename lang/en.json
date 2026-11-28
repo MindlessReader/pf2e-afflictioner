@@ -740,6 +740,7 @@
       "X2_CANCEL": "Picked for a Double Poison: click again or press Esc to cancel",
       "X2_PAIR_WITH": "Pair with {poisonName}",
       "SECTION_FULL": "That section holds {count} poison(s); move one out first.",
+      "SAME_POISON": "A Double Poison needs two different poisons; a mythic dose is still the same poison.",
       "NO_DOSE_LEFT": "{name} has no dose left for this section; raise its quantity first.",
       "REMOVE_DOSE": "Give this dose back to its stack",
       "DOUBLE_ROW": "{first} + {second}",

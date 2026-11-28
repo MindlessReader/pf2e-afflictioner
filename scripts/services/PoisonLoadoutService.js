@@ -168,7 +168,7 @@ export function normalizePlan(plan) {
   const doses = [];
   const addDose = (uuid, target) => {
     if (!uuid || !target || !isSingleDoseTarget(target)) return;
-    if (doses.some(d => d.target === target && d.uuid === uuid)) return;
+    if (doses.some(d => d.target === target && baseUuidOf(d.uuid) === baseUuidOf(uuid))) return;
     if (doses.filter(d => d.target === target).length >= SECTION_LIMITS[targetKind(target)]) return;
     doses.push({ target, uuid });
   };
@@ -204,7 +204,7 @@ export function normalizePlan(plan) {
     : sectionOf.get(uuid) === target;
   const validPairs = [];
   for (const pair of pairs) {
-    if (pair.a === pair.b || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
+    if (baseUuidOf(pair.a) === baseUuidOf(pair.b) || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
     if (isSingleDoseTarget(pair.target)) {
       if (!validPairs.some(p => p.target === pair.target)) validPairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType });
       continue;
