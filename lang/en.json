@@ -770,6 +770,9 @@
     },
     "NIHIL": {
       "DOOMED_CAPPED": "Nihil Extraneum: {name}'s Doomed stays at {cap}, below the value that would kill.",
+      "DYING_CAPPED": "Nihil Extraneum: {name}'s Dying stays at {cap}, below the value that would kill.",
+      "KNOCKED_OUT": "Nihil Extraneum: Dying would kill {name}, so instead {name} is unconscious at 0 Hit Points, without Dying.",
+      "DEATH_PREVENTED": "Nihil Extraneum: {name} can't die while holding a philosopher's stone or under a Prima Materia effect.",
       "PRIMA_EFFECT_NAME": "Effect: Prima Materia ({name})",
       "PRIMA_EFFECT_DESCRIPTION": "You are under the effect of an item enhanced by Apply Prima Materia, until your next daily preparations."
     },

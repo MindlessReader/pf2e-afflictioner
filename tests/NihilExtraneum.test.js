@@ -1,14 +1,16 @@
 import { MODULE_ID } from '../scripts/constants.js';
 import { NihilExtraneumService, PRIMA_EFFECT_FLAG } from '../scripts/services/NihilExtraneumService.js';
 import { MagnumOpusService } from '../scripts/services/MagnumOpusService.js';
-import { onPreUpdateDoomed, onPreCreateDoomed } from '../scripts/hooks/nihilExtraneum.js';
+import { onPreUpdateNihilCondition as onPreUpdateDoomed, onPreCreateNihilCondition as onPreCreateDoomed, onPreCreateDeadStatus, onPreUpdateDefeated } from '../scripts/hooks/nihilExtraneum.js';
 
-function actorWith(items, { doomedMax = 4, rollOptions = [] } = {}) {
+function actorWith(items, { doomedMax = 4, dyingMax = 4, rollOptions = [] } = {}) {
   return {
     name: 'Verana',
     items: items.map(item => ({ flags: {}, system: {}, ...item })),
-    system: { attributes: { doomed: { value: 0, max: doomedMax } }, resources: { mythicPoints: { value: 1 } } },
+    system: { attributes: { doomed: { value: 0, max: doomedMax }, dying: { value: 0, max: dyingMax } }, resources: { mythicPoints: { value: 1 } } },
     getRollOptions: () => rollOptions,
+    hasCondition: jest.fn(() => false),
+    increaseCondition: jest.fn(),
   };
 }
 const NIHIL = { type: 'feat', name: 'Nihil Extraneum', system: { slug: 'nihil-extraneum' } };
@@ -54,6 +56,33 @@ describe('Nihil Extraneum', () => {
     const created = { type: 'condition', system: { slug: 'doomed', value: { value: 6 } }, actor, updateSource: jest.fn() };
     onPreCreateDoomed(created);
     expect(created.updateSource).toHaveBeenCalledWith({ 'system.value.value': 3 });
+  });
+
+  test('at Doomed 3, 0 HP leaves her unconscious without Dying, and nothing marks her dead', () => {
+    jest.useFakeTimers();
+    // Doomed 3 leaves PF2e's dying maximum at 1: Dying 1 would kill.
+    const actor = actorWith([NIHIL, STONE], { dyingMax: 1 });
+    const dying = { type: 'condition', system: { slug: 'dying', value: { value: 1 } }, actor, updateSource: jest.fn() };
+    expect(onPreCreateDoomed(dying)).toBe(false);
+    jest.runAllTimers();
+    expect(actor.increaseCondition).toHaveBeenCalledWith('unconscious');
+    expect(ui.notifications.info).toHaveBeenCalledWith(expect.stringContaining('KNOCKED_OUT'));
+
+    const dead = { parent: actor, statuses: new Set(['dead']) };
+    expect(onPreCreateDeadStatus(dead, {})).toBe(false);
+    expect(onPreUpdateDefeated({ actor }, { defeated: true })).toBe(false);
+    expect(onPreUpdateDefeated({ actor }, { defeated: false })).toBeUndefined();
+    expect(onPreCreateDeadStatus({ parent: actorWith([NIHIL]), statuses: new Set(['dead']) }, {})).toBeUndefined();
+
+    // Not doomed: Dying stops at 3, one below the 4 that kills.
+    const healthy = actorWith([NIHIL, STONE]);
+    const worse = { system: { value: { value: 4 } } };
+    onPreUpdateDoomed({ type: 'condition', system: { slug: 'dying', value: { value: 2 } }, actor: healthy }, worse);
+    expect(worse.system.value.value).toBe(3);
+    const first = { type: 'condition', system: { slug: 'dying', value: { value: 2 } }, actor: healthy, updateSource: jest.fn() };
+    expect(onPreCreateDoomed(first)).toBeUndefined();
+    expect(first.updateSource).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   test('a Prima Materia item gets a flagged copy of its effect, or a new effect, until the next daily preparations', async () => {

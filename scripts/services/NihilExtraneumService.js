@@ -2,8 +2,8 @@ import { MODULE_ID } from '../constants.js';
 import { FeatsService } from './FeatsService.js';
 
 // Nihil Extraneum (alchemist destiny): while you possess a philosopher's stone or are under the
-// effect of an item enhanced by Apply Prima Materia, a doomed (or dying) value high enough to
-// kill you doesn't come about. Effects made from Prima Materia items carry
+// effect of an item enhanced by Apply Prima Materia, you cannot die: a doomed or dying value
+// high enough to kill you doesn't come about, and nothing marks you dead. Effects made from Prima Materia items carry
 // flags.<module>.primaMateriaEffect, which is what "under the effect" keys off.
 
 export const PRIMA_EFFECT_FLAG = 'primaMateriaEffect';
@@ -30,6 +30,12 @@ export class NihilExtraneumService {
   /** The highest doomed value that doesn't kill: one below PF2e's doomed maximum (the base maximum dying value). */
   static doomedCap(actor) {
     const max = Number(actor?.system?.attributes?.doomed?.max ?? actor?.system?.attributes?.dying?.max);
+    return (Number.isFinite(max) ? max : 4) - 1;
+  }
+
+  /** The highest dying value that doesn't kill: one below PF2e's dying maximum, which doomed already lowers. */
+  static dyingCap(actor) {
+    const max = Number(actor?.system?.attributes?.dying?.max);
     return (Number.isFinite(max) ? max : 4) - 1;
   }
 
