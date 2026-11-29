@@ -124,9 +124,33 @@ async function forgetFormulas(actor, uuids) {
 }
 
 /**
+ * Doses added through PF2e's formula picker (an empty slot) to a formula already prepared go to
+ * Not applied, kept apart from its stack when that is in another section; taking doses off there
+ * takes them from those first.
+ */
+async function pickerDoses(actor, uuid, delta) {
+  if (!delta || !actor?.isOwner) return;
+  const plan = PoisonLoadoutService.getPlan(actor);
+  const own = plan.assignments.find(a => a.uuid === uuid)?.target ?? NOT_APPLIED;
+  if (own === NOT_APPLIED) return;
+  const split = plan.splits.find(s => s.uuid === uuid && s.target === NOT_APPLIED);
+  if (delta > 0) {
+    if (split) split.count += delta;
+    else plan.splits.push({ uuid, target: NOT_APPLIED, count: delta });
+  } else if (split) {
+    split.count = Math.max(0, split.count + delta);
+  } else {
+    return;
+  }
+  await PoisonLoadoutService.savePlan(actor, plan);
+}
+
+/**
  * A formula newly prepared starts out not applied, so the place it had in the plan before it
  * was taken out of the ability goes: PF2e's own ways of preparing and unpreparing formulas (the
- * formula picker, dropping one on the ability, its – and trash) are patched to say so.
+ * formula picker, dropping one on the ability, its – and trash) are patched to say so. PF2e's
+ * formula picker names the formula by uuid, its sheet rows by index; only the picker's doses go
+ * to Not applied, a row's – and + stay with the row.
  */
 export function wrapCraftingAbility(ability) {
   const proto = ability ? Object.getPrototypeOf(ability) : null;
@@ -141,10 +165,13 @@ export function wrapCraftingAbility(ability) {
   const setQuantity = proto.setFormulaQuantity;
   proto.setFormulaQuantity = async function (indexOrUuid, ...args) {
     const uuid = uuidAt(this, indexOrUuid);
-    if (this.isDailyPrep && typeof uuid === 'string' && !(await preparedUuidsOf(this.actor)).has(uuid)) {
-      await forgetFormulas(this.actor, [uuid]);
-    }
+    const fromPicker = this.isDailyPrep && typeof indexOrUuid === 'string';
+    const quantity = () => (this.preparedFormulaData ?? []).filter(entry => entry.uuid === uuid).reduce((sum, entry) => sum + (entry.quantity ?? 1), 0);
+    const wasPrepared = fromPicker && (await preparedUuidsOf(this.actor)).has(uuid);
+    if (fromPicker && !wasPrepared) await forgetFormulas(this.actor, [uuid]);
+    const before = quantity();
     const result = await setQuantity.call(this, indexOrUuid, ...args);
+    if (wasPrepared) await pickerDoses(this.actor, uuid, quantity() - before);
     if (uuid) await gone(this, [uuid]);
     return result;
   };

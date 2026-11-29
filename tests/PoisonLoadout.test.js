@@ -1146,8 +1146,9 @@ describe('saved plans', () => {
       async unprepareFormula(uuid) {
         return list.updateFormulas(this.preparedFormulaData.filter(f => f.uuid !== uuid));
       }
-      async setFormulaQuantity(uuid, value) {
+      async setFormulaQuantity(indexOrUuid, value) {
         const data = this.preparedFormulaData;
+        const uuid = typeof indexOrUuid === 'number' ? data[indexOrUuid].uuid : indexOrUuid;
         const entry = data.find(f => f.uuid === uuid);
         if (value === 'increase') {
           if (entry) entry.quantity += 1;
@@ -1167,9 +1168,19 @@ describe('saved plans', () => {
     await PoisonLoadoutService.savePlan(actor, fullPlan);
     const plan = () => PoisonLoadoutService.getPlan(actor);
 
-    // More of a stack keeps its section.
+    // More of a stack from the formula picker goes to Not applied, apart from its stack;
+    // the picker's – takes those back first. A sheet row's + (by index) stays with the row.
+    await ability.setFormulaQuantity(MAGE_BANE.uuid, 'increase');
     await ability.setFormulaQuantity(MAGE_BANE.uuid, 'increase');
     expect(plan().assignments).toContainEqual({ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' });
+    expect(plan().splits).toEqual([{ uuid: MAGE_BANE.uuid, target: 'none', count: 2 }]);
+    await ability.setFormulaQuantity(MAGE_BANE.uuid, 5);
+    expect(plan().splits).toEqual([{ uuid: MAGE_BANE.uuid, target: 'none', count: 1 }]);
+    await ability.setFormulaQuantity(ability.preparedFormulaData.findIndex(f => f.uuid === MAGE_BANE.uuid), 7);
+    expect(plan().splits).toEqual([{ uuid: MAGE_BANE.uuid, target: 'none', count: 1 }]);
+    // A stack already in Not applied just grows.
+    await ability.setFormulaQuantity(SLOUGHING.uuid, 'increase');
+    expect(plan().splits).toEqual([{ uuid: MAGE_BANE.uuid, target: 'none', count: 1 }]);
 
     // Taken out, it keeps no place, and neither does a Double Poison made with it.
     await ability.unprepareFormula(MAGE_BANE.uuid);
