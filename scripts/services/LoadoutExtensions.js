@@ -13,6 +13,9 @@
 //   decorateRow({ actor, row, keys, section, pair, available, plan, totals, formulas }) -> add the
 //     kind's controls to an Advanced Alchemy row of doses (keys: the doses that change together;
 //     totals: batch size by formula uuid; formulas: the prepared formulas by uuid, with their item)
+//   resize(actor, changes) -> async; doses of kinds are made or dropped as items of their own
+//     (changes: [{ key, delta, total }], total being the batch's new size): keep the kinds' counts
+//     in step, or return false (after saying why) to refuse, in which case nothing changes
 //
 // Daily crafting steps, run by Perform Daily Crafting and the loadout's Apply now:
 //   { id, needed(actor), before(actor, { crafted }), after(actor, context) }
