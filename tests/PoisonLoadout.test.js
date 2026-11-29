@@ -11,7 +11,7 @@ import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
 import { LoadoutExtensions } from '../scripts/services/LoadoutExtensions.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, splitDouble, adjustSplit, adjustStack, toggleRowSummary, wrapDailyCrafting, retypeDoses } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, splitDouble, adjustSplit, adjustStack, toggleRowSummary, wrapDailyCrafting, wrapCraftingAbility, retypeDoses } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -1123,6 +1123,67 @@ describe('saved plans', () => {
 
     expect(await dropFormula(actor, 'advanced-alchemy', 'coat:needle', CERULEAN.uuid)).toBe(true);
     expect(PoisonLoadoutService.getPlan(actor).doses).toEqual([{ target: 'coat:needle', uuid: CERULEAN.uuid }]);
+  });
+
+  test('a formula prepared again through PF2e starts out not applied', async () => {
+    const { actor } = setupVerana();
+    const list = actor.crafting.abilities[0];
+    class Ability {
+      constructor() {
+        this.actor = actor;
+        this.isDailyPrep = true;
+        this.slug = 'advanced-alchemy';
+      }
+      async getPreparedCraftingFormulas() {
+        return list.getPreparedCraftingFormulas();
+      }
+      get preparedFormulaData() {
+        return list.preparedFormulaData;
+      }
+      async updateFormulas(data) {
+        return list.updateFormulas(data);
+      }
+      async unprepareFormula(uuid) {
+        return list.updateFormulas(this.preparedFormulaData.filter(f => f.uuid !== uuid));
+      }
+      async setFormulaQuantity(uuid, value) {
+        const data = this.preparedFormulaData;
+        const entry = data.find(f => f.uuid === uuid);
+        if (value === 'increase') {
+          if (entry) entry.quantity += 1;
+          else data.push({ uuid, quantity: 2 });
+        } else if (entry) entry.quantity = value;
+        return list.updateFormulas(data);
+      }
+      async prepareFormula(uuid) {
+        return this.setFormulaQuantity(uuid, 'increase');
+      }
+    }
+    actor.isOwner = true;
+    const ability = new Ability();
+    actor.crafting.abilities[0] = ability;
+    global.fromUuid = jest.fn(async uuid => ALL.find(f => f.uuid === uuid)?.item);
+    wrapCraftingAbility(ability);
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    const plan = () => PoisonLoadoutService.getPlan(actor);
+
+    // More of a stack keeps its section.
+    await ability.setFormulaQuantity(MAGE_BANE.uuid, 'increase');
+    expect(plan().assignments).toContainEqual({ uuid: MAGE_BANE.uuid, target: 'pool:shuriken' });
+
+    // Taken out, it keeps no place, and neither does a Double Poison made with it.
+    await ability.unprepareFormula(MAGE_BANE.uuid);
+    expect(plan().assignments.some(a => a.uuid === MAGE_BANE.uuid)).toBe(false);
+    expect(plan().pairs.some(p => p.a === MAGE_BANE.uuid || p.b === MAGE_BANE.uuid)).toBe(false);
+    await ability.prepareFormula(MAGE_BANE.uuid);
+    expect(plan().assignments.some(a => a.uuid === MAGE_BANE.uuid)).toBe(false);
+
+    // A place left over from before is dropped when the formula is prepared again.
+    await ability.unprepareFormula(CERULEAN.uuid);
+    await actor.setFlag(MODULE_ID, 'poisonLoadout', { ...plan(), doses: [...plan().doses, { target: 'coat:needle', uuid: CERULEAN.uuid }] });
+    await ability.prepareFormula(CERULEAN.uuid);
+    expect(plan().doses.some(d => d.uuid === CERULEAN.uuid)).toBe(false);
+    expect(plan().doses).toContainEqual({ target: 'inject:needle', uuid: SLOUGHING.uuid });
   });
 });
 

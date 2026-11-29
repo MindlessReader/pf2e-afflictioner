@@ -90,6 +90,84 @@ export function wrapDailyCrafting() {
     };
   }
   proto[WRAPPED] = true;
+  for (const actor of game.actors ?? []) {
+    for (const ability of dailyAbilities(actor)) wrapCraftingAbility(ability);
+  }
+}
+
+/** Every formula prepared in a daily crafting ability, of any actor's, by uuid. */
+async function preparedUuidsOf(actor) {
+  const uuids = new Set();
+  for (const ability of dailyAbilities(actor)) {
+    for (const f of await ability.getPreparedCraftingFormulas()) uuids.add(f.uuid);
+  }
+  return uuids;
+}
+
+/** A formula's places in the plan, its other kinds of dose's included, go. */
+export function forgetFormulaInPlan(plan, uuid) {
+  const base = baseUuidOf(uuid);
+  const mine = key => baseUuidOf(key) === base;
+  plan.assignments = plan.assignments.filter(a => !mine(a.uuid));
+  plan.doses = plan.doses.filter(d => !mine(d.uuid));
+  plan.splits = plan.splits.filter(s => !mine(s.uuid));
+  plan.pairs = plan.pairs.filter(p => !mine(p.a) && !mine(p.b));
+  return plan;
+}
+
+async function forgetFormulas(actor, uuids) {
+  if (!uuids.length || !actor?.isOwner) return;
+  const plan = PoisonLoadoutService.getPlan(actor);
+  const before = JSON.stringify(plan);
+  for (const uuid of uuids) forgetFormulaInPlan(plan, uuid);
+  if (JSON.stringify(plan) !== before) await PoisonLoadoutService.savePlan(actor, plan);
+}
+
+/**
+ * A formula newly prepared starts out not applied, so the place it had in the plan before it
+ * was taken out of the ability goes: PF2e's own ways of preparing and unpreparing formulas (the
+ * formula picker, dropping one on the ability, its – and trash) are patched to say so.
+ */
+export function wrapCraftingAbility(ability) {
+  const proto = ability ? Object.getPrototypeOf(ability) : null;
+  if (!proto || proto === Object.prototype || proto[WRAPPED] || typeof proto.setFormulaQuantity !== 'function') return;
+  const uuidAt = (self, indexOrUuid) => (typeof indexOrUuid === 'number' ? self.preparedFormulaData?.[indexOrUuid]?.uuid : indexOrUuid) ?? null;
+  const gone = async (self, uuids) => {
+    if (!self.isDailyPrep || !uuids.length) return;
+    const still = await preparedUuidsOf(self.actor);
+    await forgetFormulas(self.actor, uuids.filter(uuid => !still.has(uuid)));
+  };
+
+  const setQuantity = proto.setFormulaQuantity;
+  proto.setFormulaQuantity = async function (indexOrUuid, ...args) {
+    const uuid = uuidAt(this, indexOrUuid);
+    if (this.isDailyPrep && typeof uuid === 'string' && !(await preparedUuidsOf(this.actor)).has(uuid)) {
+      await forgetFormulas(this.actor, [uuid]);
+    }
+    const result = await setQuantity.call(this, indexOrUuid, ...args);
+    if (uuid) await gone(this, [uuid]);
+    return result;
+  };
+  if (typeof proto.unprepareFormula === 'function') {
+    const unprepare = proto.unprepareFormula;
+    proto.unprepareFormula = async function (indexOrUuid, ...args) {
+      const uuid = uuidAt(this, indexOrUuid);
+      const result = await unprepare.call(this, indexOrUuid, ...args);
+      if (uuid) await gone(this, [uuid]);
+      return result;
+    };
+  }
+  if (typeof proto.updateFormulas === 'function') {
+    const update = proto.updateFormulas;
+    proto.updateFormulas = async function (...args) {
+      const before = (this.preparedFormulaData ?? []).map(entry => entry.uuid);
+      const result = await update.apply(this, args);
+      const after = new Set((this.preparedFormulaData ?? []).map(entry => entry.uuid));
+      await gone(this, before.filter(uuid => !after.has(uuid)));
+      return result;
+    };
+  }
+  proto[WRAPPED] = true;
 }
 
 async function onRenderCharacterSheet(app, html) {
@@ -370,6 +448,7 @@ export async function renderAlchemySections(actor, root, app = null) {
     const abilitySlug = entry.dataset.ability;
     const ability = actor.crafting?.abilities?.get?.(abilitySlug);
     if (!ability?.isDailyPrep) continue;
+    wrapCraftingAbility(ability);
     const rows = Array.from(list.querySelectorAll(':scope > li.formula-item[data-item-uuid]'));
     const holdsPoisons = rows.some(row => poisonUuids.has(row.dataset.itemUuid)) ||
       (knownPoison && ability.canCraft?.(knownPoison, { warn: false }));
@@ -852,6 +931,7 @@ export async function dropFormula(actor, abilitySlug, targetKey, uuid, { from = 
   if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === base)) {
     // Another kind of dose only exists for a prepared batch.
     if (base !== uuid || !ability.canCraft(item)) return false;
+    forgetFormulaInPlan(plan, uuid);
     await ability.prepareFormula(uuid);
     // PF2e refuses (with its own warning) when the ability has no free slot.
     if (!(await ability.getPreparedCraftingFormulas()).some(f => f.uuid === uuid)) return false;
