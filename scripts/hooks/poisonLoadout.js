@@ -451,8 +451,14 @@ export async function renderAlchemySections(actor, root, app = null) {
         list.appendChild(makeLi('formula-item empty afl-placeholder', key, `<span>${escapeHtml(i.localize(placeholder))}</span>`));
       }
       for (const element of shown) list.appendChild(element);
+      // A formula prepared from an empty slot is in no section yet, so the slots close that one.
+      if (key === NOT_APPLIED) {
+        for (const row of emptySlotRows) {
+          row.dataset.aflTarget = key;
+          list.appendChild(row);
+        }
+      }
     }
-    for (const row of emptySlotRows) list.appendChild(row);
 
     for (const select of list.querySelectorAll('[data-afl="coat-save"]')) isolate(select);
     bindDrop(actor, abilitySlug, list);

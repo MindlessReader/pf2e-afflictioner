@@ -701,6 +701,7 @@ describe('character sheet', () => {
     expect(listLayout(root)).toEqual([
       '# none',
       'Sloughing Toxin @ none',
+      'empty slot',
       '# coat:needle',
       'Cerulean Scourge @ coat:needle',
       'Oblivion Essence @ coat:needle',
@@ -709,7 +710,6 @@ describe('character sheet', () => {
       '# pool:shuriken',
       'Mage Bane @ pool:shuriken',
       'PF2E_AFFLICTIONER.LOADOUT.DOUBLE_ROW:Mage Bane,Clubhead Poison @ pool:shuriken',
-      'empty slot',
     ]);
     expect(root.querySelector('li.crafting-entry').style.getPropertyValue('--controls-width')).toBe('4.5rem');
 
