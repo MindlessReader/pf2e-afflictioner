@@ -99,7 +99,7 @@ async function onRenderCharacterSheet(app, html) {
   if (!root?.querySelector) return;
   try {
     renderStrikeControls(actor, root);
-    await renderAlchemySections(actor, root);
+    await renderAlchemySections(actor, root, app);
   } catch (error) {
     console.error('PF2e Afflictioner | Poison loadout sheet render failed:', error);
   }
@@ -319,7 +319,7 @@ function makeLi(className, key, html) {
   return li;
 }
 
-export async function renderAlchemySections(actor, root) {
+export async function renderAlchemySections(actor, root, app = null) {
   // Alchemical (reagent) and slot-prepared abilities render the same rows inside different entries.
   const entries = Array.from(root.querySelectorAll('[data-tab="crafting"] li.crafting-entry[data-container-type="craftingEntry"][data-ability]'));
   if (!entries.length) return;
@@ -456,7 +456,7 @@ export async function renderAlchemySections(actor, root) {
 
     for (const select of list.querySelectorAll('[data-afl="coat-save"]')) isolate(select);
     bindDrop(actor, abilitySlug, list);
-    bindRowControls(actor, list, poisons, abilitySlug);
+    bindRowControls(actor, list, poisons, abilitySlug, app);
   }
 }
 
@@ -469,6 +469,11 @@ function quantityHtml(qtyClass, count) {
       <span class="afl-dose-qty ${qtyClass}">${count}</span>
       <a class="adjust increase" data-afl="inc">+</a>
     </div>`;
+}
+
+// A click on a row's name opens its description below it, like PF2e's formula rows.
+function summaryLink(name) {
+  return `<a data-afl="summary">${escapeHtml(name)}</a>`;
 }
 
 function trashHtml() {
@@ -484,12 +489,13 @@ function doseRow(key, formula) {
   li.innerHTML = `
     <div class="item-name">
       <a class="item-image framed"><img class="item-icon" src="${escapeHtml(formula.img)}"></a>
-      <h4 class="name">${escapeHtml(formula.name)}</h4>
+      <h4 class="name">${summaryLink(formula.name)}</h4>
     </div>
     <div class="dc"></div>
     <div class="cost"></div>
     <div class="quantity"><span class="afl-dose-qty">1</span></div>
-    <div class="item-controls">${trashHtml()}</div>`;
+    <div class="item-controls">${trashHtml()}</div>
+    <div class="item-summary" hidden></div>`;
   li.addEventListener('dragstart', event => {
     event.stopPropagation();
     event.dataTransfer?.setData('text/plain', JSON.stringify({
@@ -510,12 +516,13 @@ function variantRow(formula) {
   li.innerHTML = `
     <div class="item-name">
       <a class="item-image framed"><img class="item-icon" src="${escapeHtml(formula.img ?? formula.item?.img)}"></a>
-      <h4 class="name">${escapeHtml(formula.name)}</h4>
+      <h4 class="name">${summaryLink(formula.name)}</h4>
     </div>
     <div class="dc"></div>
     <div class="cost"></div>
     ${quantityHtml('afl-kind-qty', formula.quantity)}
-    <div class="item-controls">${trashHtml()}</div>`;
+    <div class="item-controls">${trashHtml()}</div>
+    <div class="item-summary" hidden></div>`;
   li.addEventListener('dragstart', event => {
     event.stopPropagation();
     event.dataTransfer?.setData('text/plain', JSON.stringify({
@@ -535,12 +542,13 @@ function splitRow(key, formula) {
   li.innerHTML = `
     <div class="item-name">
       <a class="item-image framed"><img class="item-icon" src="${escapeHtml(formula.img ?? formula.item?.img)}"></a>
-      <h4 class="name">${escapeHtml(formula.name)}</h4>
+      <h4 class="name">${summaryLink(formula.name)}</h4>
     </div>
     <div class="dc"></div>
     <div class="cost"></div>
     ${quantityHtml('afl-split-qty', 0)}
-    <div class="item-controls">${trashHtml()}</div>`;
+    <div class="item-controls">${trashHtml()}</div>
+    <div class="item-summary" hidden></div>`;
   li.addEventListener('dragstart', event => {
     event.stopPropagation();
     event.dataTransfer?.setData('text/plain', JSON.stringify({
@@ -568,12 +576,13 @@ function doubleRow(key, double, poisons) {
   li.innerHTML = `
     <div class="item-name">
       <a class="item-image framed afl-double-icons"><img class="item-icon" src="${escapeHtml(first?.img)}"><img class="item-icon afl-second-icon" src="${escapeHtml(second?.img)}"></a>
-      <h4 class="name">${escapeHtml(i.format(`${K}.DOUBLE_ROW`, { first: first?.name ?? '?', second: second?.name ?? '?' }))}</h4>
+      <h4 class="name">${summaryLink(i.format(`${K}.DOUBLE_ROW`, { first: first?.name ?? '?', second: second?.name ?? '?' }))}</h4>
     </div>
     <div class="dc"></div>
     <div class="cost"><span class="afl-note">${escapeHtml(saveLabel(double.saveType || first?.saveType))}</span></div>
     ${quantityHtml('afl-double-qty', double.count)}
-    <div class="item-controls"><a class="afl-split" data-afl="double-split" data-tooltip="${escapeHtml(i.localize(`${K}.DOUBLE_SPLIT`))}"><i class="fa-solid fa-arrows-split-up-and-left"></i></a>${trashHtml()}</div>`;
+    <div class="item-controls"><a class="afl-split" data-afl="double-split" data-tooltip="${escapeHtml(i.localize(`${K}.DOUBLE_SPLIT`))}"><i class="fa-solid fa-arrows-split-up-and-left"></i></a>${trashHtml()}</div>
+    <div class="item-summary" hidden></div>`;
   return li;
 }
 
@@ -1078,6 +1087,44 @@ function changeRowDoses(actor, row, delta, abilitySlug) {
   return adjustStack(actor, rowUuid(row), delta ?? -(Number(row.dataset.aflAvailable) || 0), abilitySlug);
 }
 
+/**
+ * The item a row of doses describes: its formula's item, or for a Double Poison row the Double
+ * Poison item its two poisons make at daily crafting.
+ */
+async function summaryItem(actor, row, poisons) {
+  if (!row.dataset.aflPairA) {
+    const key = row.dataset.aflDoseUuid ?? row.dataset.aflSplitUuid ?? row.dataset.aflVariantUuid;
+    return key ? fromUuid(baseUuidOf(key)) : null;
+  }
+  const [first, second] = [row.dataset.aflPairA, row.dataset.aflPairB].map(key => poisons.find(f => f.uuid === key)?.item);
+  const source = first && second ? PoisonLoadoutService.doubleDoseSource(actor, first, second, row.dataset.aflPairSave || null) : null;
+  const ItemClass = globalThis.CONFIG?.Item?.documentClass;
+  if (!source || !ItemClass) return null;
+  return new ItemClass(source, { parent: actor });
+}
+
+/** Open or close a row's description, rendered and animated by the sheet as PF2e does its own. */
+export async function toggleRowSummary(app, actor, row, poisons) {
+  const container = row.querySelector(':scope > .item-summary');
+  if (!container) return;
+  const renderer = app?.itemRenderer;
+  if (!container.hasChildNodes()) {
+    const item = await summaryItem(actor, row, poisons);
+    if (!item) return;
+    if (renderer?.renderItemSummary && item.getChatData) {
+      const chatData = await item.getChatData({ secrets: item.isOwner }, { ...row.dataset });
+      await renderer.renderItemSummary(container, item, chatData);
+    } else {
+      const TextEditorImpl = globalThis.foundry?.applications?.ux?.TextEditor?.implementation;
+      const description = item.system?.description?.value ?? '';
+      container.innerHTML = `<div class="item-description">${TextEditorImpl ? await TextEditorImpl.enrichHTML(description, { relativeTo: item }) : description}</div>`;
+    }
+  }
+  // PF2e's toggle only animates a summary that is already filled in.
+  if (renderer?.toggleSummary) return renderer.toggleSummary(row);
+  container.hidden = !container.hidden;
+}
+
 /** PF2e's question before a formula is unprepared; Ctrl-click skips it, as on PF2e's rows. */
 async function confirmTrash(row, event) {
   const Dialog = globalThis.foundry?.applications?.api?.DialogV2;
@@ -1089,7 +1136,7 @@ async function confirmTrash(row, event) {
   });
 }
 
-function bindRowControls(actor, list, poisons, abilitySlug) {
+function bindRowControls(actor, list, poisons, abilitySlug, app) {
   const on = (selector, handler) => {
     for (const control of list.querySelectorAll(selector)) {
       control.addEventListener('click', async event => {
@@ -1104,6 +1151,7 @@ function bindRowControls(actor, list, poisons, abilitySlug) {
   on('[data-afl="trash"]', async (row, event) => {
     if (await confirmTrash(row, event)) await changeRowDoses(actor, row, null, abilitySlug);
   });
+  on('[data-afl="summary"]', row => toggleRowSummary(app, actor, row, poisons));
   on('[data-afl="double-split"]', row => splitDouble(actor, row.dataset.aflTarget, row.dataset.aflPairA, row.dataset.aflPairB, row.dataset.aflPairSave || null));
   for (const button of list.querySelectorAll('[data-afl="x2"]')) {
     button.addEventListener('click', async event => {

@@ -705,14 +705,24 @@ export class PoisonLoadoutService {
 
   /** Combine one dose of each item into a Double Poison dose inside the container. */
   static async createDoubleDose(actor, first, second, saveType, containerId, count = 1) {
+    const source = this.doubleDoseSource(actor, first, second, saveType);
+    if (!source) return false;
+    await this.removeDoses(first, count);
+    await this.removeDoses(second, count);
+    await this.addDoses(actor, source, count, containerId);
+    return true;
+  }
+
+  /** The Double Poison item two poison items (or formulas' items) make, or null if one has no affliction. */
+  static doubleDoseSource(actor, first, second, saveType) {
     const firstData = this.getItemAffliction(actor, first);
     const secondData = this.getItemAffliction(actor, second);
-    if (!firstData || !secondData) return false;
+    if (!firstData || !secondData) return null;
     const resolvedSave = saveType || firstData.saveType || 'fortitude';
     const afflictionData = WeaponCoatingService._buildDoublePoisonAffliction(firstData, secondData, resolvedSave);
     const traits = Array.from(new Set([...traitsOf(first), ...traitsOf(second)]));
     const level = Math.max(Number(first.level ?? first.system?.level?.value ?? 0), Number(second.level ?? second.system?.level?.value ?? 0));
-    const source = {
+    return {
       type: 'consumable',
       name: afflictionData.name,
       img: first.img,
@@ -741,10 +751,6 @@ export class PoisonLoadoutService {
         },
       },
     };
-    await this.removeDoses(first, count);
-    await this.removeDoses(second, count);
-    await this.addDoses(actor, source, count, containerId);
-    return true;
   }
 
   /** Turn Double Poison doses back into their two poisons, in the same container. */

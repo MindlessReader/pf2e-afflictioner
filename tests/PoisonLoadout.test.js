@@ -11,7 +11,7 @@ import { AfflictionParser } from '../scripts/services/AfflictionParser.js';
 import { WeaponCoatingService } from '../scripts/services/WeaponCoatingService.js';
 import { AfflictionChatService } from '../scripts/services/AfflictionChatService.js';
 import { LoadoutExtensions } from '../scripts/services/LoadoutExtensions.js';
-import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, splitDouble, adjustSplit, adjustStack, wrapDailyCrafting, retypeDoses } from '../scripts/hooks/poisonLoadout.js';
+import { renderAlchemySections, renderStrikeControls, openDoseMenu, dropFormula, clickDoublePoison, removeDose, adjustDouble, splitDouble, adjustSplit, adjustStack, toggleRowSummary, wrapDailyCrafting, retypeDoses } from '../scripts/hooks/poisonLoadout.js';
 
 const MODULE_ID = 'pf2e-afflictioner';
 
@@ -857,6 +857,37 @@ describe('character sheet', () => {
     await adjustSplit(actor, 'pool:shuriken', SLOUGHING.uuid, null, 'advanced-alchemy');
     expect(PoisonLoadoutService.getPlan(actor).splits).toEqual([]);
     expect((await quantities())['Sloughing Toxin']).toBe(1);
+  });
+
+  test('a dose row\'s name opens its formula\'s description, a Double Poison row the Double Poison\'s', async () => {
+    const { actor } = setupVerana();
+    await PoisonLoadoutService.savePlan(actor, fullPlan);
+    const describe = f => ({ ...f.item, system: { ...f.item.system, description: { value: `<p>${f.item.name} text</p>` } } });
+    global.fromUuid = jest.fn(async uuid => describe(ALL.find(f => f.uuid === uuid)));
+    const prepared = actor.crafting.abilities[0];
+    const formulas = await prepared.getPreparedCraftingFormulas();
+    formulas.splice(0, formulas.length, ...ALL.map(f => ({ ...f, item: describe(f) })));
+    global.CONFIG = { Item: { documentClass: class { constructor(source) { Object.assign(this, source); } } } };
+    const root = sheetRoot(ALL);
+    await renderAlchemySections(actor, root);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+
+    const dose = root.querySelector(`li.afl-dose-row[data-afl-dose-uuid="${CERULEAN.uuid}"]`);
+    expect(dose.querySelector('h4 [data-afl="summary"]')).not.toBeNull();
+    await toggleRowSummary(null, actor, dose, poisons);
+    const summary = dose.querySelector('.item-summary');
+    expect(summary.hidden).toBe(false);
+    expect(summary.textContent).toBe('Cerulean Scourge text');
+
+    const double = root.querySelector('li.afl-double-row');
+    await toggleRowSummary(null, actor, double, poisons);
+    const text = double.querySelector('.item-summary').textContent;
+    expect(text).toContain('DOUBLE_DESCRIPTION');
+    expect(text).toContain('Mage Bane text');
+    expect(text).toContain('Clubhead Poison text');
+    await toggleRowSummary(null, actor, double, poisons);
+    expect(double.querySelector('.item-summary').hidden).toBe(true);
+    delete global.CONFIG;
   });
 
   test('rows of doses elsewhere are crossed out with their expended formula', async () => {
