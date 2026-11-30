@@ -68,7 +68,7 @@ export function wrapDailyCrafting() {
   proto.performDailyCrafting = async function (...args) {
     const wasComplete = !!this.actor?.flags?.pf2e?.dailyCraftingComplete;
     // Other modules' daily crafting steps may ask first, and cancel.
-    const contexts = !wasComplete && this.actor ? await PoisonLoadoutService.beforeDaily(this.actor, { crafted: false }) : {};
+    const contexts = !wasComplete && this.actor ? await PoisonLoadoutService.beforeDaily(this.actor) : {};
     if (!contexts) return null;
     const result = await perform.apply(this, args);
     if (!wasComplete && this.actor?.flags?.pf2e?.dailyCraftingComplete && PoisonLoadoutService.needsDailyWork(this.actor)) {
@@ -433,7 +433,6 @@ export async function renderAlchemySections(actor, root, app = null) {
   const targets = PoisonLoadoutService.getTargets(actor, plan, shuriken);
   if (!targets.length) return;
   const derived = derivePlan(plan, poisons);
-  const complete = !!actor.flags?.pf2e?.dailyCraftingComplete;
   const canDouble = WeaponCoatingService._canUseDoublePoison(actor);
   const knownPoison = (await actor.crafting?.getFormulas?.() ?? []).find(f => isInjuryPoisonItem(f.item))?.item ?? null;
   const poisonUuids = new Set(poisons.map(f => f.uuid));
@@ -496,7 +495,6 @@ export async function renderAlchemySections(actor, root, app = null) {
       controls.className = 'afl-entry-controls';
       controls.innerHTML = [
         shuriken.length ? `<label class="afl-toggle"><input type="checkbox" data-afl="toggle-crafted"${plan.showCraftedShuriken ? ' checked' : ''}> ${escapeHtml(i.localize(`${K}.SHOW_CRAFTED_SHURIKEN`))}</label>` : '',
-        complete ? `<a class="afl-apply" data-afl="apply" data-tooltip="${escapeHtml(i.localize(`${K}.APPLY_TOOLTIP`))}"><i class="fa-solid fa-boxes-packing"></i></a>` : '',
       ].join('');
       actionHeader.insertBefore(controls, actionHeader.querySelector(':scope > .level'));
       isolate(controls);
@@ -1292,13 +1290,5 @@ function bindEntryControls(actor, controls) {
     const plan = PoisonLoadoutService.getPlan(actor);
     plan.showCraftedShuriken = event.currentTarget.checked;
     await PoisonLoadoutService.savePlan(actor, plan);
-  });
-  controls.querySelector('[data-afl="apply"]')?.addEventListener('click', async event => {
-    event.preventDefault();
-    event.stopPropagation();
-    const contexts = await PoisonLoadoutService.beforeDaily(actor, { crafted: true });
-    if (!contexts) return;
-    await PoisonLoadoutService.prepareDaily(actor, contexts);
-    ui.notifications.info(game.i18n.localize(`${K}.APPLIED`));
   });
 }

@@ -73,11 +73,6 @@ a.content-link.afl-link > i {
   height: 0.85rem;
 }
 
-.afl-entry-controls .afl-apply {
-  color: inherit;
-  cursor: pointer;
-}
-
 li.formula-level-header.afl-header .afl-header-info {
   grid-column: 2 / -1;
   justify-self: end;

@@ -698,8 +698,6 @@
     },
     "LOADOUT": {
       "SHOW_CRAFTED_SHURIKEN": "Crafted shuriken",
-      "APPLY_TOOLTIP": "Sort today's poisons into the loadout containers by this plan. Perform Daily Crafting does this automatically.",
-      "APPLIED": "Poison loadout applied.",
       "DOUBLE_DESCRIPTION": "Double Poison made from {first} and {second}.",
       "DOUBLE_SKIPPED": "{target}: Double Poison skipped ({reason}).",
       "PROBLEM_NO_FEAT": "requires the Double Poison feat",

@@ -17,11 +17,11 @@
 //     (changes: [{ key, delta, total }], total being the batch's new size): keep the kinds' counts
 //     in step, or return false (after saying why) to refuse, in which case nothing changes
 //
-// Daily crafting steps, run by Perform Daily Crafting and the loadout's Apply now:
+// Daily crafting steps, run by Perform Daily Crafting:
 //   { id, needed(actor), before(actor, { crafted }), after(actor, context) }
-//   before runs ahead of crafting (crafted false) or of Apply now (crafted true) and returns the
-//   context its after gets, or null to cancel; after runs once today's items exist, inside the
-//   loadout's batched write, before the loadout is sorted.
+//   before runs ahead of crafting (crafted is always false; kept for steps that still read it)
+//   and returns the context its after gets, or null to cancel; after runs once today's items
+//   exist, inside the loadout's batched write, before the loadout is sorted.
 
 const KIND_SEPARATOR = '#';
 const state = { doseKinds: null, dailySteps: [] };

@@ -772,14 +772,14 @@ export class PoisonLoadoutService {
   }
 
   /**
-   * Ask each daily crafting step (LoadoutExtensions) before crafting, or before Apply now when
-   * `crafted`. Returns their contexts by step id, or null when one cancels.
+   * Ask each daily crafting step (LoadoutExtensions) before crafting. Returns their contexts by
+   * step id, or null when one cancels.
    */
-  static async beforeDaily(actor, { crafted = false } = {}) {
+  static async beforeDaily(actor) {
     const contexts = {};
     for (const step of LoadoutExtensions.dailySteps) {
       if (!step.before) continue;
-      const context = await step.before(actor, { crafted });
+      const context = await step.before(actor, { crafted: false });
       if (context === null || context === false) return null;
       contexts[step.id] = context;
     }
