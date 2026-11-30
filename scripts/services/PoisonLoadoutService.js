@@ -188,7 +188,8 @@ export function normalizePlan(plan) {
   for (const pair of Array.isArray(plan.pairs) ? plan.pairs : []) {
     if (pair?.target && pair.a && pair.b) pairs.push({ target: pair.target, a: pair.a, b: pair.b, saveType: pair.saveType || null, count: pair.count });
   }
-  // A pair only stands while both formulas are in its section. Shuriken pairs of the same two
+  // A coating pair only stands while both doses are in its section; a shuriken Double Poison is a
+  // row of its own there, wherever its poisons' stacks are. Shuriken pairs of the same two
   // poisons and save add up; a coating section has one pair, its save.
   const sectionOf = new Map(assignments.map(entry => [entry.uuid, entry.target]));
   // Doses split off into the stack's own section are just part of the stack again.
@@ -201,10 +202,7 @@ export function normalizePlan(plan) {
     if (same) same.count += count;
     else splits.push({ uuid: split.uuid, target: split.target, count });
   }
-  // A Double Poison of another kind of dose stands where its batch's stack is.
-  const inSection = (uuid, target) => isSingleDoseTarget(target)
-    ? doses.some(d => d.target === target && d.uuid === uuid)
-    : [uuid, baseUuidOf(uuid)].some(key => sectionOf.get(key) === target || splits.some(s => s.uuid === key && s.target === target));
+  const inSection = (uuid, target) => !isSingleDoseTarget(target) || doses.some(d => d.target === target && d.uuid === uuid);
   const validPairs = [];
   for (const pair of pairs) {
     if (baseUuidOf(pair.a) === baseUuidOf(pair.b) || !inSection(pair.a, pair.target) || !inSection(pair.b, pair.target)) continue;
@@ -269,6 +267,9 @@ export function derivePlan(plan, formulas) {
   const sections = new Map();
   for (const split of plan.splits ?? []) {
     if (split.target !== NOT_APPLIED && !sections.has(split.target)) sections.set(split.target, []);
+  }
+  for (const pair of plan.pairs) {
+    if (!isSingleDoseTarget(pair.target) && !sections.has(pair.target)) sections.set(pair.target, []);
   }
   for (const entry of plan.assignments) {
     if (!remaining.has(entry.uuid)) continue;

@@ -310,19 +310,23 @@ describe('plan bookkeeping', () => {
     expect(derived.leftover.get(CLUBHEAD.uuid)).toBe(0);
   });
 
-  test('a stack is in one section, single doses are capped per section, pairs need both members', () => {
+  test('a stack is in one section, single doses are capped per section, coating pairs need both doses', () => {
     const plan = normalizePlan({
       assignments: [{ uuid: 'a', target: 'pool:x' }, { uuid: 'a', target: 'pool:z' }, { target: 't' }],
       doses: [
         { target: 'coat:y', uuid: 'a' }, { target: 'coat:y', uuid: 'b' }, { target: 'coat:y', uuid: 'c' },
         { target: 'inject:y', uuid: 'a' }, { target: 'inject:y', uuid: 'b' },
       ],
-      pairs: [{ target: 'pool:x', a: 'a', b: 'b' }, { target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
+      pairs: [
+        { target: 'pool:x', a: 'a', b: 'b' }, { target: 'coat:y', a: 'a', b: 'b', saveType: 'will' },
+        { target: 'coat:y', a: 'a', b: 'c', saveType: 'fortitude' }, { target: 'inject:y', a: 'a', b: 'b' },
+      ],
     });
+    // A shuriken Double Poison is a row of its own: it stands without b's stack in its section.
     expect(plan).toEqual({
       assignments: [{ uuid: 'a', target: 'pool:x' }],
       doses: [{ target: 'coat:y', uuid: 'a' }, { target: 'coat:y', uuid: 'b' }, { target: 'inject:y', uuid: 'a' }],
-      pairs: [{ target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
+      pairs: [{ target: 'pool:x', a: 'a', b: 'b', saveType: null, count: 1 }, { target: 'coat:y', a: 'a', b: 'b', saveType: 'will' }],
       showCraftedShuriken: false,
       splits: [],
     });
@@ -1330,6 +1334,31 @@ describe('dose kinds and daily steps from other modules (LoadoutExtensions)', ()
     expect(plan().assignments.some(a => a.uuid === HOT(SLOUGHING))).toBe(false);
     await retypeDoses(actor, { section: 'none', moves: [], forget: [HOT(CERULEAN)] });
     expect(plan().doses.some(d => d.uuid === HOT(CERULEAN))).toBe(false);
+  });
+
+  test('a shuriken Double Poison changed back to plain doses stays one, wherever their stacks are', async () => {
+    const { actor } = setupVerana();
+    hot.set(MAGE_BANE.uuid, 1);
+    hot.set(CLUBHEAD.uuid, 1);
+    // Only the hot kinds are on the shuriken; the plain stacks are not applied.
+    await PoisonLoadoutService.savePlan(actor, {
+      assignments: [{ uuid: HOT(MAGE_BANE), target: 'pool:shuriken' }, { uuid: HOT(CLUBHEAD), target: 'pool:shuriken' }],
+      doses: [],
+      pairs: [{ target: 'pool:shuriken', a: HOT(MAGE_BANE), b: HOT(CLUBHEAD), saveType: 'fortitude', count: 1 }],
+    });
+    hot.clear();
+    await retypeDoses(actor, {
+      section: 'pool:shuriken',
+      moves: [[HOT(MAGE_BANE), MAGE_BANE.uuid], [HOT(CLUBHEAD), CLUBHEAD.uuid]],
+      pair: { a: HOT(MAGE_BANE), b: HOT(CLUBHEAD), saveType: 'fortitude' },
+      forget: [HOT(MAGE_BANE), HOT(CLUBHEAD)],
+    });
+    const plan = PoisonLoadoutService.getPlan(actor);
+    expect(plan.pairs.map(p => [p.target, p.a, p.b, p.count])).toEqual([['pool:shuriken', MAGE_BANE.uuid, CLUBHEAD.uuid, 1]]);
+    // The plain stacks stay where they were.
+    expect(plan.assignments.some(a => a.uuid === MAGE_BANE.uuid || a.uuid === CLUBHEAD.uuid)).toBe(false);
+    const { poisons } = await PoisonLoadoutService.getPreparedFormulas(actor);
+    expect(derivePlan(plan, poisons).doubles.map(d => [d.target, d.a, d.b, d.count])).toEqual([['pool:shuriken', MAGE_BANE.uuid, CLUBHEAD.uuid, 1]]);
   });
 
   test('daily steps ask before crafting, can cancel it, and write inside the batch', async () => {
